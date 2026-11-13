@@ -1,4 +1,14 @@
-import { WORLD_W, WORLD_H, VIEW_H, clamp } from '../config/balance';
+import { WORLD_W, WORLD_H, ORIGINAL_WORLD_H, VIEW_H, clamp } from '../config/balance';
+
+const OVERVIEW_HOLD = 1.15;
+const FOCUS_DURATION = .95;
+
+interface Opening {
+    elapsed: number;
+    centerY: number;
+    playerX: number;
+    playerY: number;
+}
 
 // Camera pose uses world-center coordinates, independent of the scene transform.
 export class BattleCamera {
@@ -10,6 +20,10 @@ export class BattleCamera {
     private goalX = 0;
     private goalY = 400;
     private flight = false;
+    private opening: Opening | null = null;
+
+    get isOpening() { return this.opening !== null; }
+    get showingOverview() { return this.opening !== null && this.opening.elapsed <= OVERVIEW_HOLD; }
     private get normalZoom() { return Math.max(this.width / (WORLD_W * .82), Math.min(this.width / 1050, this.height / VIEW_H)); }
     private get flightZoom() { return Math.max(this.normalZoom * .65, this.width / WORLD_W); }
     get viewWidth() { return this.width / this.zoom; }
@@ -17,9 +31,42 @@ export class BattleCamera {
     get left() { return this.x - this.viewWidth / 2; }
     resize(width: number, height: number) {
         this.width = width; this.height = height;
+        if (this.opening) {
+            this.applyOpening(this.opening);
+            return;
+        }
         this.zoom = this.flight ? this.flightZoom : this.normalZoom;
         this.constrain();
     }
+    startOpening(playerX: number, playerY: number, opponentY: number) {
+        this.flight = false;
+        const midpoint = (playerY + opponentY) / 2;
+        this.opening = { elapsed: 0, centerY: midpoint + (ORIGINAL_WORLD_H - midpoint) * .30, playerX, playerY };
+        this.applyOpening(this.opening);
+    }
+
+    stepOpening(dt: number) {
+        const opening = this.opening;
+        if (!opening) return;
+        opening.elapsed += dt;
+        this.applyOpening(opening);
+        if (opening.elapsed >= OVERVIEW_HOLD + FOCUS_DURATION) this.opening = null;
+    }
+
+    private applyOpening(opening: Opening) {
+        const t = clamp((opening.elapsed - OVERVIEW_HOLD) / FOCUS_DURATION, 0, 1);
+        const blend = t * t * (3 - 2 * t);
+        const wideZoom = this.width / WORLD_W;
+        const normalZoom = this.normalZoom;
+        this.zoom = wideZoom + (normalZoom - wideZoom) * blend;
+        const normalWidth = this.width / normalZoom;
+        const focusX = clamp(opening.playerX + normalWidth * .16, normalWidth / 2, WORLD_W - normalWidth / 2);
+        const focusY = opening.playerY - this.height / normalZoom * .14;
+        this.goalX = this.x = WORLD_W / 2 + (focusX - WORLD_W / 2) * blend;
+        this.goalY = this.y = opening.centerY + (focusY - opening.centerY) * blend;
+        this.constrain();
+    }
+
     setFlight(active: boolean) { this.flight = active; }
     focusActor(x: number, footY: number, direction: number, instant = false) {
         this.target(x + this.viewWidth * .16 * direction, footY - this.viewHeight * .14, instant);

@@ -1,6 +1,6 @@
 import { Node, Sprite, SpriteFrame, Texture2D, UITransform } from 'cc';
 import { CELL } from '../config/balance';
-import { TerrainMaterial, type TerrainGrid } from './TerrainGrid';
+import { hardnessAtDepth, TerrainMaterial, type TerrainGrid } from './TerrainGrid';
 
 const coverColors = {
     [TerrainMaterial.Wood]: [163, 105, 66],
@@ -10,8 +10,11 @@ const coverColors = {
 } as const;
 import { uiNode } from '../ui/Widgets';
 
+const DEEP_ROCK = [43, 53, 78] as const;
+
 export class TerrainView {
     private readonly node: Node;
+    private readonly layerShade: Float32Array;
     private readonly texture = new Texture2D();
     private readonly frame = new SpriteFrame();
     private readonly pixels: Uint8Array;
@@ -21,6 +24,7 @@ export class TerrainView {
         this.node = uiNode(parent, 'Terrain');
         this.node.getComponent(UITransform)!.setAnchorPoint(0, 1);
         this.pixels = new Uint8Array(cols * rows * 4);
+        this.layerShade = Float32Array.from({ length: rows }, (_, row) => (hardnessAtDepth(row * CELL) - 1) / 7);
         this.texture.reset({ width: cols, height: rows, format: Texture2D.PixelFormat.RGBA8888 });
         this.texture.setFilters(Texture2D.Filter.LINEAR, Texture2D.Filter.LINEAR);
         this.frame.texture = this.texture;
@@ -64,12 +68,13 @@ export class TerrainView {
                 const underside = row < rows - 1 && !grid.data[cell + cols];
                 const bands = Math.sin((row + Math.sin(col * .058) * 3) * .31) * 5;
                 const flecks = (row * 13 + col * 7) % 89 === 0 ? 12 : 0;
-                const shade = Math.min(1, depth / 470);
+                const depthShade = this.layerShade[Math.floor(depth / CELL)];
                 const base = grid.mapPalette;
                 const light = surface ? top ? 29 : 0 : top ? 22 : underside ? -30 : bands + flecks;
-                this.pixels[index] = Math.min(255, (surface ? base[0] : base[3] - shade * 70) + light);
-                this.pixels[index + 1] = Math.min(255, (surface ? base[1] : base[4] - shade * 65) + light);
-                this.pixels[index + 2] = Math.min(255, (surface ? base[2] : base[5] - shade * 35) + light);
+                for (let channel = 0; channel < 3; channel++) {
+                    const tint = surface ? base[channel] : base[channel + 3] + (DEEP_ROCK[channel] - base[channel + 3]) * depthShade;
+                    this.pixels[index + channel] = Math.max(0, Math.min(255, tint + light));
+                }
                 this.pixels[index + 3] = 255;
             }
         }

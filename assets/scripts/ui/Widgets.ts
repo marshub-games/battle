@@ -57,17 +57,30 @@ export class Control {
         });
         this.node.on(Node.EventType.TOUCH_END, (e: EventTouch) => {
             e.propagationStopped = true;
-            if (e.getID() !== this.touch) return;
-            this.touch = null;
-            this.face.setPosition(0, 0);
+            if (this.touch === null || e.getID() !== this.touch) return;
+            this.cancelPress();
             if (this.enabled) action();
         });
         this.node.on(Node.EventType.TOUCH_CANCEL, (e: EventTouch) => {
             if (e.getID() === this.touch) {
-                this.touch = null;
-                this.face.setPosition(0, 0);
+                this.cancelPress();
             }
         });
+    }
+
+    cancelPress() {
+        this.touch = null;
+        this.face.setPosition(0, 0);
+    }
+
+    private stock: Label | null = null;
+
+    weaponStock(count: number, affordable: boolean) {
+        if (!this.stock) return;
+        const value = Number.isFinite(count) ? String(count) : '';
+        if (this.stock.string !== value) this.stock.string = value;
+        const color = count === 0 || !affordable ? '#ffb49e' : '#fff9ec';
+        this.stock.color = new Color(color);
     }
 
     weaponIcon(weapon: WeaponId) {
@@ -76,33 +89,57 @@ export class Control {
         const capsule = (color: string, x: number, y: number, w: number, h: number) =>
             paint(icon, color, x, y, w, h, h / 2);
         const dark = '#132b50';
-        if (weapon === 'scatter') {
-            for (const x of [-14, -4, 6]) {
-                capsule(dark, x, -7, 8, 16);
-                capsule('#ffca64', x + 1, -5, 6, 12);
+        this.stock = label(this.face, 'Remaining ammunition', '', 15, 32, 15, paper, true);
+        this.stock.enableOutline = true;
+        this.stock.outlineColor = new Color(dark);
+        this.stock.outlineWidth = 2;
+        if (weapon === 'aegis') {
+            icon.fillColor = new Color(dark);
+            icon.moveTo(-11, 9); icon.lineTo(11, 9); icon.lineTo(8, -3);
+            icon.lineTo(0, -11); icon.lineTo(-8, -3); icon.close(); icon.fill();
+            icon.fillColor = new Color('#70e8ff');
+            icon.moveTo(-8, 6); icon.lineTo(8, 6); icon.lineTo(6, -2);
+            icon.lineTo(0, -8); icon.lineTo(-6, -2); icon.close(); icon.fill();
+        } else if (weapon === 'pulse') {
+            capsule(dark, -13, -9, 26, 18);
+            capsule('#bb8bff', -10, -7, 20, 14);
+            icon.strokeColor = new Color('#fff2fe');
+            icon.lineWidth = 2;
+            icon.moveTo(-8, -1); icon.lineTo(-3, -1); icon.lineTo(0, 4);
+            icon.lineTo(3, -4); icon.lineTo(7, -1); icon.stroke();
+        } else if (weapon === 'repair' || weapon === 'blink' || weapon === 'corrode' || weapon === 'ricochet') {
+            const tint = { repair: '#83f5a6', blink: '#72e3ec', corrode: '#c4f36b', ricochet: '#ffadf1' }[weapon];
+            capsule(dark, -14, -10, 28, 20);
+            capsule(tint, -11, -8, 22, 16);
+            icon.strokeColor = new Color(dark);
+            icon.lineWidth = 2;
+            if (weapon === 'repair') {
+                icon.moveTo(-5, 0); icon.lineTo(5, 0);
+                icon.moveTo(0, -5); icon.lineTo(0, 5);
+            } else if (weapon === 'blink') {
+                icon.ellipse(0, 0, 6, 4);
+                icon.moveTo(1, 0); icon.lineTo(9, 0);
+            } else if (weapon === 'corrode') {
+                icon.moveTo(-5, 3); icon.lineTo(0, -4); icon.lineTo(5, 3);
+                icon.moveTo(-1, 4); icon.lineTo(1, 1);
+            } else {
+                icon.moveTo(-7, 3); icon.lineTo(-1, -4); icon.lineTo(7, 4);
+                icon.moveTo(2, 4); icon.lineTo(7, 4); icon.lineTo(7, -1);
             }
-            return;
-        }
-        if (weapon === 'grenade') {
-            capsule(dark, -10, -10, 20, 19);
-            capsule('#64d49d', -8, -8, 16, 15);
-            paint(icon, '#e8fff0', -4, 8, 8, 4, 2);
-            paint(icon, '#a8f5c9', -5, 1, 10, 3, 1);
-            return;
-        }
-        const heavy = weapon === 'heavy';
-        const drill = weapon === 'drill';
-        const width = heavy ? 32 : 27;
-        capsule(dark, -width / 2, -8, width, 16);
-        capsule(heavy ? '#ff7c5c' : drill ? '#98ddff' : '#ffcf45', 2 - width / 2, -6, width - 4, 12);
-        paint(icon, '#fff7db', -width / 2 + 6, 2, width - 14, 3, 1);
-        if (drill) {
-            icon.fillColor = new Color('#edfaff');
-            icon.moveTo(5, -5);
-            icon.lineTo(16, 0);
-            icon.lineTo(5, 5);
-            icon.close();
-            icon.fill();
+            icon.stroke();
+        } else if (weapon === 'starfall') {
+            for (const [x, y] of [[-10, 0], [0, 4], [10, 0]]) {
+                capsule(dark, x - 4, y - 7, 8, 14);
+                capsule('#ffd56c', x - 2, y - 5, 4, 10);
+            }
+        } else {
+            capsule(dark, -15, -8, 30, 16);
+            capsule(weapon === 'quake' ? '#ff9362' : '#ffcf45', -13, -6, 26, 12);
+            if (weapon === 'quake') {
+                icon.strokeColor = new Color(dark);
+                icon.lineWidth = 2;
+                icon.moveTo(1, 6); icon.lineTo(-4, 0); icon.lineTo(3, 0); icon.lineTo(-1, -6); icon.stroke();
+            } else paint(icon, '#fff7db', -9, 2, 15, 3, 1);
         }
     }
 

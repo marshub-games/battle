@@ -4,7 +4,7 @@ export type Difficulty = 'easy' | 'normal';
 export interface Actor {
     id: ActorId; x: number; y: number; hp: number; vy: number;
     fallStart: number; grounded: boolean; ammo: Record<WeaponId, number>;
-    energy: number; shield: number; moved: number; jumped: boolean; shieldBought: boolean;
+    energy: number; energyDrain: number; shield: number; moved: number; jumped: boolean; shieldBought: boolean;
     motion: { kind: 'walk' | 'jump'; direction: 1 | -1; remaining: number; elapsed: number; speed?: number } | null;
 }
 export type EnergyAction = 'shield' | 'left' | 'right' | 'jump';
@@ -12,8 +12,8 @@ export interface Shot { weapon: WeaponId; angle: number; power: number; directio
 export type JumpAim = Pick<Shot, 'angle' | 'power'>;
 export interface Projectile {
     x: number; y: number; vx: number; vy: number; age: number;
-    weapon: WeaponId; owner: ActorId; clearedOwner: boolean; resting: boolean;
-    drilled: number; active: boolean;
+    weapon: WeaponId; owner: ActorId; clearedOwner: boolean;
+    bounced?: boolean; bomblet: boolean; active: boolean;
 }
 export interface Explosion { x: number; y: number; weapon: WeaponId; direct?: ActorId; }
 export type Phase = 'aim' | 'ai' | 'flight' | 'resolve' | 'over';

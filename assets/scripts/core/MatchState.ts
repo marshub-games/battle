@@ -1,8 +1,8 @@
 import { DT, MAX_ROUNDS, MAX_HP, WORLD_H, CELL, ENERGY, AI_TIMING, JUMP, clamp } from '../config/balance';
-import { WEAPONS, WEAPON_IDS } from '../config/weapons';
+import { AEGIS_SHIELD, CORRODE_SHIELD, isSelfDeploy, PULSE_DRAIN, REPAIR_HP, terrainBlasts, WEAPONS, WEAPON_IDS, type WeaponId } from '../config/weapons';
 import type { MapId } from '../config/maps';
 import { TerrainGrid, SPAWN_X, bodyOverlap, supported } from '../terrain/TerrainGrid';
-import { createProjectiles, advanceProjectile } from '../combat/Ballistics';
+import { createProjectiles, advanceProjectile, blinkLanding, splitStarfall } from '../combat/Ballistics';
 import { explosionDamage, shieldedDamage } from '../combat/DamageSystem';
 import { beginJump, stepActor, travelPosition } from '../combat/CharacterSystem';
 import { AimSolver } from '../ai/AimSolver';
@@ -14,7 +14,9 @@ export type MatchEvent = { type: 'explosion'; explosion: Explosion } | { type: '
     | { type: 'fire'; actor: ActorId; shot: Shot } | { type: 'turn' | 'over' }
     | { type: 'action'; action: EnergyAction; actor: ActorId; x: number }
     | { type: 'land'; actor: ActorId; x: number; impact: number }
-    | { type: 'bounce' | 'drill' | 'shield-hit' | 'energy'; x: number };
+    | { type: 'shield-hit' | 'energy' | 'ricochet-bounce'; x: number }
+    | { type: 'shield-deploy' | 'pulse-hit' | 'starfall-split' | 'blink-failed' | 'blink'; x: number; y: number }
+    | { type: 'repair' | 'corrode'; x: number; y: number; amount: number };
 export class MatchState {
     terrain: TerrainGrid;
     actors: [Actor, Actor];
@@ -52,7 +54,7 @@ export class MatchState {
         this.actors = [0, 1].map(id => {
             const x = SPAWN_X[id];
             const y = this.terrain.spawnY(x);
-            return { id: id as ActorId, x, y, hp: MAX_HP, vy: 0, fallStart: y, grounded: true, energy: 0, shield: 0, moved: 0, jumped: false, shieldBought: false, motion: null, ammo: Object.fromEntries(WEAPON_IDS.map(k => [k, WEAPONS[k].ammo])) as Actor['ammo'] };
+            return { id: id as ActorId, x, y, hp: MAX_HP, vy: 0, fallStart: y, grounded: true, energy: 0, energyDrain: 0, shield: 0, moved: 0, jumped: false, shieldBought: false, motion: null, ammo: Object.fromEntries(WEAPON_IDS.map(k => [k, WEAPONS[k].ammo])) as Actor['ammo'] };
         }) as [Actor, Actor];
     }
     get round() { return Math.min(MAX_ROUNDS, this.phase === 'over' ? Math.max(1, Math.ceil(this.turn / 2)) : Math.floor(this.turn / 2) + 1); }
@@ -85,18 +87,38 @@ export class MatchState {
         this.solver = null;
         return true;
     }
-    fire(shot: Shot) {
-        if (!this.ready) return false;
+    canFire(weapon: WeaponId) {
         const actor = this.actors[this.active];
-        if (!WEAPONS[shot.weapon] || actor.ammo[shot.weapon] <= 0) return false;
+        return this.ready && Object.prototype.hasOwnProperty.call(WEAPONS, weapon) && actor.ammo[weapon] > 0 &&
+            actor.energy >= WEAPONS[weapon].energy && (weapon !== 'aegis' || actor.shield < AEGIS_SHIELD) &&
+            (weapon !== 'repair' || actor.hp < MAX_HP);
+    }
+    fire(shot: Shot) {
+        if (!this.canFire(shot.weapon) || !Number.isFinite(shot.angle) || !Number.isFinite(shot.power)) return false;
+        const actor = this.actors[this.active];
         const safe: Shot = { ...shot, angle: clamp(shot.angle, 5, 85), power: clamp(shot.power, 10, 100), direction: shot.direction === -1 ? -1 : 1 };
+        actor.energy -= WEAPONS[safe.weapon].energy;
         if (Number.isFinite(actor.ammo[safe.weapon])) actor.ammo[safe.weapon]--;
         this.projectiles = createProjectiles(actor, safe);
         this.hitThisShot = false;
         if (actor.id === 0) this.lastPlayerHit = false;
         this.shots.push({ tick: this.ticks, actor: actor.id, shot: safe });
-        this.phase = 'flight'; this.solver = null;
+        this.solver = null;
         this.events.push({ type: 'fire', actor: actor.id, shot: safe });
+        if (isSelfDeploy(safe.weapon)) {
+            this.phase = 'resolve';
+            this.resolveTime = 0;
+            if (safe.weapon === 'aegis') {
+                actor.shield = AEGIS_SHIELD;
+                this.events.push({ type: 'shield-deploy', x: actor.x, y: actor.y - 34 });
+            } else {
+                const amount = Math.min(REPAIR_HP, MAX_HP - actor.hp);
+                actor.hp += amount;
+                this.events.push({ type: 'repair', x: actor.x, y: actor.y - 34, amount });
+            }
+        } else {
+            this.phase = 'flight';
+        }
         return true;
     }
     think(budget = 4) {
@@ -139,21 +161,42 @@ export class MatchState {
                     this.aiShot.angle = clamp(this.aiAimStart.angle + (this.aiTargetShot.angle - this.aiAimStart.angle) * blend + Math.sin(t * Math.PI * 2) * 6 * (1 - t), 5, 85);
                     this.aiShot.power = this.aiAimStart.power + (this.aiTargetShot.power - this.aiAimStart.power) * blend;
                     if (t === 1) this.aiState = 'hold';
-                    if (this.aiAimTime >= AI_TIMING.adjust + AI_TIMING.hold) this.fire({ ...this.aiTargetShot });
+                    if (this.aiAimTime >= AI_TIMING.adjust + AI_TIMING.hold && !this.fire(this.aiTargetShot)) {
+                        this.fire({ ...this.aiTargetShot, weapon: 'shell' });
+                    }
                 } else {
                     this.aiShot.angle = 45 + Math.sin(this.aiTime * 2.4) * 12;
                     this.aiShot.power = 65 + Math.sin(this.aiTime * 1.6) * 10;
                 }
             }
         } else if (this.phase === 'flight') {
+            const spawned: Projectile[] = [];
             for (const p of this.projectiles) {
-                const vx = p.vx, vy = p.vy, drilled = p.drilled, resting = p.resting;
+                if (!p.active) continue;
+                const hadBounced = p.bounced;
                 const e = advanceProjectile(p, this.terrain, this.actors, dt);
-                if (!e && p.active) {
-                    if (p.weapon === 'grenade' && ((!resting && p.resting) || Math.abs(p.vx - vx) > 10 || p.vy < vy - 10)) this.events.push({ type: 'bounce', x: p.x });
-                    if (p.weapon === 'drill' && drilled < 0 && p.drilled >= 0) this.events.push({ type: 'drill', x: p.x });
+                if (!hadBounced && p.bounced) this.events.push({ type: 'ricochet-bounce', x: p.x });
+                if (!e) {
+                    if (p.weapon === 'blink' && !p.active) {
+                        const owner = this.actors[p.owner];
+                        this.events.push({ type: 'blink-failed', x: owner.x, y: owner.y - 34 });
+                    }
+                    const bomblets = splitStarfall(p);
+                    if (bomblets.length) {
+                        spawned.push(...bomblets);
+                        this.events.push({ type: 'starfall-split', x: p.x, y: p.y });
+                    }
+                    continue;
                 }
-                if (!e) continue;
+                if (e.weapon === 'blink') {
+                    const owner = this.actors[p.owner];
+                    const landing = blinkLanding(e, this.terrain, this.actors[1 - p.owner]);
+                    if (owner.hp > 0 && landing) {
+                        Object.assign(owner, landing, { vy: 0, fallStart: landing.y, grounded: true, motion: null });
+                        this.events.push({ type: 'blink', x: owner.x, y: owner.y - 34 });
+                    } else this.events.push({ type: 'blink-failed', x: owner.x, y: owner.y - 34 });
+                    continue;
+                }
                 // All damage uses the pre-carve terrain; each projectile explodes only once.
                 for (const actor of this.actors) {
                     const damage = explosionDamage(e, actor, this.terrain);
@@ -164,11 +207,23 @@ export class MatchState {
                         if (energy > owner.energy) this.events.push({ type: 'energy', x: owner.x });
                         owner.energy = energy;
                     }
+                    if (damage > 0 && actor.id !== p.owner && e.weapon === 'pulse') {
+                        actor.energyDrain = PULSE_DRAIN;
+                        this.events.push({ type: 'pulse-hit', x: actor.x, y: actor.y - 34 });
+                    }
+                    if (damage > 0 && actor.id !== p.owner && e.weapon === 'corrode' && actor.shield > 0) {
+                        const amount = Math.min(CORRODE_SHIELD, actor.shield);
+                        actor.shield -= amount;
+                        this.events.push({ type: 'corrode', x: actor.x, y: actor.y - 34, amount });
+                    }
                     this.hurt(actor, damage);
                 }
-                this.terrain.carve(e.x, e.y, WEAPONS[e.weapon].crater);
+                for (const blast of terrainBlasts(e.weapon, e.x, e.y)) {
+                    this.terrain.carve(blast.x, blast.y, blast.radius);
+                }
                 this.events.push({ type: 'explosion', explosion: e });
             }
+            this.projectiles.push(...spawned);
             if (this.projectiles.every(p => !p.active)) { this.phase = 'resolve'; this.resolveTime = 0; }
         }
         if (this.phase === 'flight' || this.phase === 'resolve' || this.actors.some(a => a.motion || !a.grounded)) {
@@ -220,7 +275,8 @@ export class MatchState {
         this.active = this.active === 0 ? 1 : 0;
         this.phase = this.active === 0 ? 'aim' : 'ai';
         const a = this.actors[this.active];
-        a.energy = Math.min(ENERGY.max, a.energy + ENERGY.perTurn);
+        a.energy = Math.max(0, Math.min(ENERGY.max, a.energy + ENERGY.perTurn) - a.energyDrain);
+        a.energyDrain = 0;
         a.moved = 0; a.jumped = false; a.shieldBought = false;
         if (this.phase === 'ai') {
             this.aiTime = 0; this.aiAimTime = 0; this.aiTacticsChosen = false; this.aiMovesRemaining = 0;

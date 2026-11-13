@@ -2,7 +2,7 @@ import { Color, Graphics, Label, Node, resources, Sprite, SpriteFrame, Texture2D
 import { createProjectiles, advanceProjectile } from '../combat/Ballistics';
 import { jumpPreview } from '../combat/CharacterSystem';
 import { WORLD_W, WORLD_H, CELL, DT } from '../config/balance';
-import { WEAPONS } from '../config/weapons';
+import { terrainBlasts, WEAPONS } from '../config/weapons';
 import { getMap, type MapId } from '../config/maps';
 import type { MatchState } from '../core/MatchState';
 import type { Projectile, Explosion, Shot } from '../core/types';
@@ -12,7 +12,7 @@ import { WorldGraphics } from './WorldGraphics';
 import { label, paint, uiNode } from './Widgets';
 
 interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; color: number; }
-interface Ring { x: number; y: number; age: number; radius: number; }
+interface Ring { x: number; y: number; age: number; radius: number; color: number; }
 interface Point { x: number; y: number; }
 
 export class Battlefield {
@@ -23,6 +23,9 @@ export class Battlefield {
     private readonly graphics: WorldGraphics;
     private readonly terrain: TerrainView;
     private readonly cameraRig = new BattleCamera();
+    private readonly openingLabels: Label[];
+
+    get isOpening() { return this.cameraRig.isOpening; }
     private readonly trails = new Map<Projectile, Point[]>();
     private particles: Particle[] = [];
     private rings: Ring[] = [];
@@ -52,13 +55,20 @@ export class Battlefield {
         this.world = uiNode(parent, 'World');
         this.terrain = new TerrainView(this.world, WORLD_W / CELL, WORLD_H / CELL);
         this.graphics = new WorldGraphics(uiNode(this.world, 'Battle effects').addComponent(Graphics));
+        this.openingLabels = ['玩家', '机器人'].map((name, id) => {
+            const tag = label(this.world, 'Opening ' + name, name, 21, 0, 0, id === 0 ? '#a3eaff' : '#ffd0bd', true);
+            tag.enableOutline = true;
+            tag.outlineColor = new Color('#173258');
+            tag.outlineWidth = 3;
+            tag.node.active = false;
+            return tag;
+        });
     }
 
     reset(match: MatchState) {
         this.match = match;
-        this.cameraRig.setFlight(false);
-        this.cameraRig.resize(this.width, this.fieldHeight);
-        this.cameraRig.focusActor(match.actors[0].x, match.actors[0].y, 1, true);
+        const [player, opponent] = match.actors;
+        this.cameraRig.startOpening(player.x, player.y, opponent.y);
         this.lastImpact = null;
         this.previewKey = '';
         this.shake = 0;
@@ -89,9 +99,10 @@ export class Battlefield {
     burst(e: Explosion) {
         this.lastImpact = e;
         const w = WEAPONS[e.weapon];
-        const radius = this.match.terrain.craterRadius(e.x, e.y, w.crater);
-        const strength = radius / w.crater;
-        this.rings.push({ x: e.x, y: e.y, age: 0, radius });
+        for (const blast of terrainBlasts(e.weapon, e.x, e.y)) {
+            this.flash(blast.x, blast.y, this.match.terrain.craterRadius(blast.x, blast.y, blast.radius), w.color);
+        }
+        const strength = this.match.terrain.craterRadius(e.x, e.y, w.crater) / w.crater;
         if (!this.lowQuality) this.shake = .16;
         for (let i = 0; i < Math.max(4, Math.round((this.lowQuality ? 8 : 22) * strength)); i++) {
             const angle = Math.random() * Math.PI * 2;
@@ -101,8 +112,18 @@ export class Battlefield {
         }
     }
 
+    flash(x: number, y: number, radius: number, color: number, message?: string, focus = false) {
+        this.rings.push({ x, y, age: 0, radius, color });
+        if (message) this.floatText(x, y - 50, message);
+        if (focus) this.lastImpact = { x, y, weapon: 'aegis' };
+    }
+
     damage(x: number, y: number, amount: number) {
-        const text = label(this.world, 'Damage', '−' + amount, 27, x, -y, '#fff1cb', true);
+        this.floatText(x, y, '−' + amount);
+    }
+
+    private floatText(x: number, y: number, value: string) {
+        const text = label(this.world, 'Combat feedback', value, 24, x, -y, '#fff1cb', true);
         text.enableOutline = true;
         text.outlineColor = new Color('#785339');
         text.outlineWidth = 2;
@@ -113,18 +134,12 @@ export class Battlefield {
         const match = this.match;
         const rig = this.cameraRig;
         const phase = match.phase;
-        rig.setFlight(phase === 'flight' || phase === 'resolve');
-        if (phase === 'flight') {
-            const projectiles = match.projectiles.filter(p => p.active);
-            const projectile = projectiles[Math.floor(projectiles.length / 2)];
-            if (projectile) rig.followProjectile(projectile.x, projectile.y);
-        } else if (phase === 'resolve' && this.lastImpact) {
-            rig.followProjectile(this.lastImpact.x, this.lastImpact.y);
-        } else if (!aiming && phase !== 'over') {
-            const actor = match.actors[match.active];
-            rig.focusActor(actor.x, actor.y, match.active === 0 ? shot.direction : match.aiShot.direction);
+        if (rig.isOpening) {
+            rig.stepOpening(dt);
+        } else {
+            this.followAction(shot, dt, aiming);
         }
-        rig.step(dt, aiming, phase === 'flight');
+        this.positionOpeningLabels();
         this.shake = Math.max(0, this.shake - dt);
         const shake = this.shake > 0 ? Math.sin(match.elapsed * 150) * 2 : 0;
         this.world.setPosition(-rig.x * rig.zoom + shake, this.centerY + rig.y * rig.zoom + shake);
@@ -134,7 +149,7 @@ export class Battlefield {
         const g = this.graphics;
         g.clear();
         const actor = match.actors[match.active];
-        if ((phase === 'aim' || phase === 'ai') && !actor.motion) {
+        if (!rig.isOpening && (phase === 'aim' || phase === 'ai') && !actor.motion) {
             const aim = phase === 'aim' ? shot : match.aiShot;
             const jumpGuide = phase === 'aim' && jumping;
             const key = [phase, jumpGuide, aim.weapon, aim.angle, aim.power, aim.direction, actor.x, actor.y, match.terrain.version].join(':');
@@ -204,7 +219,7 @@ export class Battlefield {
             ring.age += dt;
             const t = Math.min(1, ring.age / .55);
             const expand = 1 - (1 - t) ** 3;
-            g.fillStyle(0xff934d, (1 - t) * .55);
+            g.fillStyle(ring.color, (1 - t) * .55);
             g.fillCircle(ring.x, ring.y, ring.radius * expand);
             g.fillStyle(0xfff6bd, Math.max(0, 1 - t * 2));
             g.fillCircle(ring.x, ring.y, ring.radius * expand * .64);
@@ -229,6 +244,35 @@ export class Battlefield {
             if (item.life <= 0) item.text.node.destroy();
         }
         this.floating = this.floating.filter(item => item.life > 0);
+    }
+
+    private followAction(shot: Shot, dt: number, aiming: boolean) {
+        const { phase } = this.match;
+        const rig = this.cameraRig;
+        const match = this.match;
+        rig.setFlight(phase === 'flight' || phase === 'resolve');
+        if (phase === 'flight') {
+            const projectiles = match.projectiles.filter(p => p.active);
+            const projectile = projectiles[Math.floor(projectiles.length / 2)];
+            if (projectile) rig.followProjectile(projectile.x, projectile.y);
+        } else if (phase === 'resolve' && this.lastImpact) {
+            rig.followProjectile(this.lastImpact.x, this.lastImpact.y);
+        } else if (!aiming && phase !== 'over') {
+            const actor = match.actors[match.active];
+            rig.focusActor(actor.x, actor.y, match.active === 0 ? shot.direction : match.aiShot.direction);
+        }
+        rig.step(dt, aiming, phase === 'flight');
+    }
+
+    private positionOpeningLabels() {
+        const rig = this.cameraRig;
+        for (const actor of this.match.actors) {
+            const tag = this.openingLabels[actor.id].node;
+            tag.active = rig.showingOverview;
+            if (!tag.active) continue;
+            tag.setPosition(actor.x, -actor.y + 74 + 18 / rig.zoom);
+            tag.setScale(1 / rig.zoom, 1 / rig.zoom, 1);
+        }
     }
 
     destroy() {
@@ -275,7 +319,8 @@ export class Battlefield {
     }
     private trajectoryPreview(id: 0 | 1, shot: Shot, ticks: number) {
         const points: { x: number; y: number }[] = [];
-        const p = createProjectiles(this.match.actors[id], shot)[shot.weapon === 'scatter' ? 1 : 0];
+        const [p] = createProjectiles(this.match.actors[id], shot);
+        if (!p) return points;
         for (let i = 0; i < ticks && p.active; i++) {
             advanceProjectile(p, this.match.terrain, this.match.actors, DT);
             if (i % 3 === 0) points.push({ x: p.x, y: p.y });

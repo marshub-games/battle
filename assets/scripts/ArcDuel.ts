@@ -4,7 +4,7 @@ import { Simulation } from './core/Simulation';
 import type { Difficulty, EnergyAction, Shot } from './core/types';
 import { ENERGY, JUMP, MAX_HP } from './config/balance';
 import { getMap, MAPS, type MapId } from './config/maps';
-import { WEAPONS, WEAPON_IDS, type WeaponId } from './config/weapons';
+import { AEGIS_SHIELD, isSelfDeploy, PULSE_DRAIN, WEAPONS, WEAPON_IDS, type WeaponId } from './config/weapons';
 import { AimScales } from './ui/AimScales';
 import { Battlefield } from './ui/Battlefield';
 import { BattleAudio, readPreference, savePreference } from './ui/BattleAudio';
@@ -21,7 +21,9 @@ declare const TTMinis: {
 
 const INITIAL_SHOT: Shot = { weapon: 'shell', angle: 45, power: 75, direction: 1 };
 const INITIAL_JUMP: Shot = { ...INITIAL_SHOT, angle: JUMP.angle, power: JUMP.power };
-const WEAPON_LABELS = ['普通', '重型', '手雷', '散弹', '钻地'];
+const WEAPONS_PER_PAGE = 5;
+const WEAPON_PAGE_COUNT = Math.ceil(WEAPON_IDS.length / WEAPONS_PER_PAGE);
+
 type Screen = 'home' | 'settings' | 'help' | 'battle' | 'pause' | 'result';
 
 @ccclass('ArcDuel')
@@ -56,9 +58,11 @@ export class ArcDuel extends Component {
     private round!: Label;
     private status!: Label;
     private weaponDetail!: Label;
+    private weaponPageIndicator!: Label;
+    private weaponPage = 0;
+    private weaponSwipe: { id: number; x: number; y: number; moved: boolean } | null = null;
     private direction!: Control;
     private fire!: Control;
-    private sound!: Control;
     private weapons = new Map<WeaponId, Control>();
     private actions = new Map<EnergyAction, Control>();
     private lastHud = '';
@@ -108,12 +112,25 @@ export class ArcDuel extends Component {
         if (!this.initialized) return;
         this.audio.step(dt, this.screen === 'battle' && this.match.actors.some(actor => actor.motion?.kind === 'walk'));
         if (this.screen !== 'battle') return;
-        this.match.think(this.lowQuality ? 3 : 4);
-        this.simulation.advance(this.match, dt * 1000);
+        if (!this.battlefield.isOpening) {
+            this.match.think(this.lowQuality ? 3 : 4);
+            this.simulation.advance(this.match, dt * 1000);
+        }
         for (const event of this.match.drainEvents()) {
             switch (event.type) {
-                case 'explosion': this.battlefield.burst(event.explosion); this.audio.play('explosion', event.explosion.weapon); break;
-                case 'fire': this.battlefield.fire(); this.audio.play('fire', event.shot.weapon); break;
+                case 'explosion': this.battlefield.burst(event.explosion); this.audio.play('explosion', WEAPONS[event.explosion.weapon].sound); break;
+                case 'fire':
+                    this.battlefield.fire();
+                    if (!isSelfDeploy(event.shot.weapon)) this.audio.play('fire', WEAPONS[event.shot.weapon].sound);
+                    break;
+                case 'shield-deploy': this.battlefield.flash(event.x, event.y, 80, 0x70e8ff, '+' + AEGIS_SHIELD + ' 护盾', true); this.audio.play('shield'); break;
+                case 'pulse-hit': this.battlefield.flash(event.x, event.y, 92, 0xbb8bff, '下回合 −' + PULSE_DRAIN + ' 能量'); this.audio.play('shield-hit'); break;
+                case 'repair': this.battlefield.flash(event.x, event.y, 72, 0x83f5a6, '+' + event.amount + ' 生命', true); this.audio.play('energy'); break;
+                case 'blink': this.battlefield.flash(event.x, event.y, 80, 0x72e3ec, '相位传送', true); this.audio.play('drill'); break;
+                case 'blink-failed': this.battlefield.flash(event.x, event.y, 60, 0x72e3ec, '没有安全落点', true); break;
+                case 'corrode': this.battlefield.flash(event.x, event.y, 82, 0xc4f36b, '−' + event.amount + ' 护盾'); this.audio.play('shield-hit'); break;
+                case 'ricochet-bounce': this.audio.play('bounce'); break;
+                case 'starfall-split': this.battlefield.flash(event.x, event.y, 66, 0xffd56c); this.audio.play('bounce'); break;
                 case 'damage':
                     this.battlefield.damage(event.damage.x, event.damage.y, event.damage.amount);
                     if (event.damage.cause !== 'fall') this.audio.play('hit');
@@ -129,7 +146,7 @@ export class ArcDuel extends Component {
             }
         }
         if (!this.canAim) this.aimScales.cancel();
-        if (this.canAim && this.match.actors[0].ammo[this.shot.weapon] === 0) this.shot.weapon = 'shell';
+
         this.frameTime += dt;
         if (!this.lowQuality || this.frameTime >= 1 / 31) {
             this.battlefield.render(Math.min(this.frameTime, .05), this.aim, this.shot, this.jumping, this.aimScales.dragging);
@@ -138,7 +155,9 @@ export class ArcDuel extends Component {
         this.refreshHud();
     }
 
-    private get canAim() { return this.screen === 'battle' && this.match.phase === 'aim' && this.match.ready; }
+    private get canAim() {
+        return this.screen === 'battle' && !this.battlefield.isOpening && this.match.phase === 'aim' && this.match.ready;
+    }
     private get aim() { return this.jumping ? this.jumpShot : this.shot; }
 
     private startMatch() {
@@ -146,6 +165,7 @@ export class ArcDuel extends Component {
         const seed = this.match?.seed === now ? (now + 1) >>> 0 : now;
         this.match = new MatchState(this.map, this.difficulty, seed);
         this.shot = { ...INITIAL_SHOT };
+        this.setWeaponPage(0);
         this.jumpShot = { ...INITIAL_JUMP };
         this.jumping = false;
         this.simulation.reset();
@@ -162,6 +182,7 @@ export class ArcDuel extends Component {
 
     private show(screen: Screen) {
         this.aimScales.cancel();
+        this.cancelWeaponSwipe();
         this.screen = screen;
         this.updateAimScales();
         this.battle.active = screen === 'battle' || screen === 'pause' || screen === 'result';
@@ -237,11 +258,7 @@ export class ArcDuel extends Component {
         );
         this.round = label(this.topHud, 'Round', '第 01 轮', 19, 0, -34, ink, true);
         this.status = label(this.topHud, 'Turn', '', 22, 0, -105, ink, true);
-        this.sound = this.button(this.topHud, '声音', 94, 62, -195, -107, () => {
-            this.audio.toggle();
-            this.refreshHud();
-        }, false, 19);
-        this.button(this.topHud, '暂停', 94, 62, 195, -107, () => this.pause(), false, 19);
+        this.button(this.topHud, '暂停', 106, 50, -203, -105, () => this.pause(), false, 20);
 
         const panel = uiNode(this.bottomHud, 'Control background').addComponent(Graphics);
         paint(panel, '#112444', -270, -150, 540, 389, 28);
@@ -249,18 +266,23 @@ export class ArcDuel extends Component {
         paint(panel, '#203d65', -265, -145, 530, 376, 23);
         paint(panel, '#152c4c', -252, 85, 504, 90, 20);
         paint(panel, '#45658e', -245, 165, 490, 2, 1);
-        this.weaponDetail = label(this.bottomHud, 'Selected ammunition', '', 19, 0, 204, mint, true);
+        this.weaponDetail = label(this.bottomHud, 'Selected ammunition', '', 18, 0, 215, mint, true);
+        this.weaponPageIndicator = label(this.bottomHud, 'Weapon page', '', 14, 0, 186, paper, true);
+        const weaponStrip = uiNode(this.bottomHud, 'Weapon strip', 504, 90, 0, 130);
+        this.bindWeaponSwipe(weaponStrip);
         for (const [index, weapon] of WEAPON_IDS.entries()) {
-            const button = this.button(this.bottomHud, WEAPON_LABELS[index], 92, 70, -200 + index * 100, 126, () => {
-                if (!this.canAim || this.aimScales.dragging || this.match.actors[0].ammo[weapon] <= 0) return;
+            const button = this.button(weaponStrip, WEAPONS[weapon].short, 92, 70, -200 + (index % WEAPONS_PER_PAGE) * 100, 0, () => {
+                if (!this.canAim || this.aimScales.dragging ) return;
                 this.shot.weapon = weapon;
                 this.jumping = false;
+                this.updateAimScales();
                 this.audio.play('select');
                 this.refreshHud();
             }, false, 20);
             button.weaponIcon(weapon);
             this.weapons.set(weapon, button);
         }
+        this.setWeaponPage(0);
         this.direction = this.button(this.bottomHud, '朝右', 93, 65, -198, 46, () => {
             if (!this.canAim || this.aimScales.dragging) return;
             this.aim.direction = this.aim.direction === 1 ? -1 : 1;
@@ -284,8 +306,61 @@ export class ArcDuel extends Component {
         this.fire = this.button(this.bottomHud, '发射', 422, 70, 0, -32, () => this.confirm(), true, 31);
     }
 
+    private setWeaponPage(page: number) {
+        this.weaponPage = Math.max(0, Math.min(WEAPON_PAGE_COUNT - 1, page));
+        this.weaponPageIndicator.string = '‹  左右滑动  ' + (this.weaponPage + 1) + ' / ' + WEAPON_PAGE_COUNT + '  ›';
+        for (const [index, weapon] of WEAPON_IDS.entries()) {
+            this.weapons.get(weapon)!.node.active = Math.floor(index / WEAPONS_PER_PAGE) === this.weaponPage;
+        }
+    }
+
+    private cancelWeaponSwipe() {
+        this.weaponSwipe = null;
+        for (const button of this.weapons.values()) button.cancelPress();
+    }
+
+    private bindWeaponSwipe(strip: Node) {
+        const start = (event: EventTouch) => {
+            if (this.screen !== 'battle' || this.aimScales.dragging || this.weaponSwipe) return;
+            const id = event.getID();
+            if (id === null) return;
+            const point = event.getUILocation();
+            this.weaponSwipe = { id, x: point.x, y: point.y, moved: false };
+        };
+        const move = (event: EventTouch) => {
+            const swipe = this.weaponSwipe;
+            if (!swipe || swipe.id !== event.getID() || swipe.moved) return;
+            const point = event.getUILocation();
+            if (Math.hypot(point.x - swipe.x, point.y - swipe.y) < 14) return;
+            swipe.moved = true;
+            for (const button of this.weapons.values()) button.cancelPress();
+        };
+        const end = (event: EventTouch) => {
+            const swipe = this.weaponSwipe;
+            if (!swipe || swipe.id !== event.getID()) return;
+            const point = event.getUILocation();
+            const dx = point.x - swipe.x, dy = point.y - swipe.y;
+            if (swipe.moved || Math.hypot(dx, dy) >= 14) {
+                this.cancelWeaponSwipe();
+                if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy)) {
+                    this.setWeaponPage(this.weaponPage + (dx < 0 ? 1 : -1));
+                }
+            } else this.weaponSwipe = null;
+        };
+        for (const capture of [true, false]) {
+            strip.on(Node.EventType.TOUCH_START, start, this, capture);
+            strip.on(Node.EventType.TOUCH_MOVE, move, this, capture);
+            strip.on(Node.EventType.TOUCH_END, end, this, capture);
+            strip.on(Node.EventType.TOUCH_CANCEL, (event: EventTouch) => {
+                if (this.weaponSwipe?.id !== event.getID()) return;
+                if (event.touch) end(event);
+                else this.cancelWeaponSwipe();
+            }, this, capture);
+        }
+    }
+
     private updateAimScales() {
-        this.aimScales.update(this.aim, this.canAim, this.jumping);
+        this.aimScales.update(this.aim, this.canAim && (this.jumping || !isSelfDeploy(this.shot.weapon)), this.jumping);
     }
 
     private refreshHud() {
@@ -293,23 +368,23 @@ export class ArcDuel extends Component {
         const match = this.match;
         const player = match.actors[0];
         const ready = this.canAim && !this.aimScales.dragging;
-        const signature = [match.phase, match.aiStage, match.round, match.active, this.aimScales.dragging, ready, this.jumping, this.shot.weapon, this.aim.direction, this.audio.enabled,
+        const signature = [this.battlefield.isOpening, match.phase, match.aiStage, match.round, match.active, this.aimScales.dragging, ready, this.jumping, this.shot.weapon, this.aim.direction,
             ...match.actors.map(actor => [actor.hp, actor.energy, actor.shield, actor.grounded, actor.motion?.kind, actor.moved, actor.jumped, actor.shieldBought].join(','))].join(':');
         if (signature === this.lastHud) return;
         this.lastHud = signature;
         this.round.string = '第 ' + String(match.round).padStart(2, '0') + ' 轮';
         const motion = match.actors[match.active].motion;
-        this.status.string = motion ? (match.active ? '机器人' : '') + (motion.kind === 'jump' ? '跳跃中' : '移动中')
+        this.status.string = this.battlefield.isOpening ? '查看战场'
+            : motion ? (match.active ? '机器人' : '') + (motion.kind === 'jump' ? '跳跃中' : '移动中')
             : match.phase === 'aim' ? this.jumping ? '跳跃瞄准' : '你的回合'
             : match.phase === 'ai' ? { idle: '机器人回合', observe: '机器人观察', position: '机器人选位', adjust: '机器人瞄准', hold: '机器人瞄准' }[match.aiStage]
             : match.phase === 'flight' ? '炮弹飞行' : match.phase === 'resolve' ? '爆炸结算' : '对局结束';
-        this.sound.show(this.audio.enabled ? '声音开' : '声音关');
         const g = this.barGraphics;
         g.clear();
         paint(g, '#234d77', -63, -59, 126, 46, 19);
         paint(g, '#fff3d5', -63, -54, 126, 44, 19);
-        paint(g, '#276286', -89, -126, 178, 39, 16);
-        paint(g, match.active === 0 ? '#effbff' : '#fff1e6', -89, -122, 178, 37, 16);
+        paint(g, '#234d77', -101, -128, 202, 46, 18);
+        paint(g, match.active === 0 ? '#effbff' : '#fff1e6', -101, -123, 202, 42, 18);
         for (const actor of match.actors) {
             const x = actor.id === 0 ? -256 : 74;
             const friendly = actor.id === 0;
@@ -324,17 +399,29 @@ export class ArcDuel extends Component {
             paint(g, gold, x + 12, -63, 158 * actor.energy / ENERGY.max, 6, 3);
             this.hpLabels[actor.id].string = String(actor.hp);
         }
-        this.weaponDetail.string = this.jumping ? '拖动刻度瞄准，点击确认跳跃' : WEAPONS[this.shot.weapon].name + ' · ' + WEAPONS[this.shot.weapon].tag;
-        WEAPON_IDS.forEach((weapon, index) => {
+        const selected = WEAPONS[this.shot.weapon];
+        this.weaponDetail.string = this.jumping ? '拖动刻度瞄准，点击确认跳跃'
+            : selected.name + ' · ' + selected.description;
+        for (const weapon of WEAPON_IDS) {
+            const info = WEAPONS[weapon];
             const count = player.ammo[weapon];
-            this.weapons.get(weapon)!.show(WEAPON_LABELS[index] + ' ' + (Number.isFinite(count) ? count : '∞'), ready && count > 0, weapon === this.shot.weapon && !this.jumping);
-        });
-        this.direction.show(this.aim.direction === 1 ? '朝右 ›' : '‹ 朝左', ready);
+            const button = this.weapons.get(weapon)!;
+            button.show(info.short + (info.energy ? ' ' + info.energy : ' ∞'), ready, weapon === this.shot.weapon && !this.jumping);
+            button.weaponStock(count, player.energy >= info.energy);
+        }
+        this.direction.show(this.aim.direction === 1 ? '朝右 ›' : '‹ 朝左', ready && (this.jumping || !isSelfDeploy(this.shot.weapon)));
         this.actions.get('left')!.show('← 10', ready && match.canUse('left'));
         this.actions.get('right')!.show('10 →', ready && match.canUse('right'));
         this.actions.get('shield')!.show('盾 40', ready && match.canUse('shield'), player.shield > 0);
         this.actions.get('jump')!.show('跳 15', ready && (this.jumping || match.canUse('jump')), this.jumping);
-        this.fire.show(this.jumping ? '确认跳跃' : '发射', ready && (!this.jumping || match.canUse('jump')), true);
+        const shortfall = selected.energy - player.energy;
+        const fireText = player.ammo[this.shot.weapon] === 0 ? '弹药已用完'
+            : shortfall > 0 ? '还缺 ' + shortfall + ' 能量'
+            : this.shot.weapon === 'aegis' ? player.shield >= AEGIS_SHIELD ? '护盾已满' : '部署护盾'
+            : this.shot.weapon === 'repair' ? player.hp >= MAX_HP ? '生命已满' : '维修 · 35 能量'
+            : selected.energy ? '发射 · ' + selected.energy + ' 能量' : '发射';
+        this.fire.show(this.jumping ? '确认跳跃' : fireText,
+            ready && (this.jumping ? match.canUse('jump') : match.canFire(this.shot.weapon)), true);
     }
 
     private readonly resize = () => {
@@ -357,6 +444,7 @@ export class ArcDuel extends Component {
             this.bottom = -size.height / 2 + 15;
         }
         this.aimScales.cancel();
+        this.cancelWeaponSwipe();
         const topOfField = this.top - 143;
         const bottomOfField = this.bottom + 312;
         this.aimScales.layout(this.width, bottomOfField, topOfField);
@@ -404,7 +492,7 @@ export class ArcDuel extends Component {
             return;
         }
         paint(g, this.battle.active ? '#10213ac9' : '#203d65', -this.width / 2, -this.height / 2, this.width, this.height);
-        const panelHeight = this.screen === 'settings' ? 730 : this.screen === 'help' ? 600 : this.screen === 'pause' ? 472 : 424;
+        const panelHeight = this.screen === 'settings' ? 730 : this.screen === 'help' ? 600 : this.screen === 'pause' ? 560 : 424;
         paint(g, '#101e3d', -246, -panelHeight / 2 - 8, 492, panelHeight + 8, 29);
         paint(g, '#8bc5f5', -246, -panelHeight / 2, 492, panelHeight, 27);
         paint(g, '#26466f', -243, 3 - panelHeight / 2, 486, panelHeight - 6, 24);
@@ -444,9 +532,9 @@ export class ArcDuel extends Component {
             const lines = [
                 '拖动左侧刻度，单独调整角度。',
                 '拖动下方刻度，单独调整力度。',
-                '选择炮弹后，点「发射」结束回合。',
+                '普通弹免费，特殊弹消耗能量。',
                 '命中 +15 能量，每次换回合 +30。',
-                '能量可用于移动、护盾和跳跃。',
+                '护盾弹原地部署，也会结束回合。',
                 '跳跃需先瞄准，再点「确认跳跃」。',
                 '爆炸破坏地形，高处掉落会受伤。',
             ];
@@ -454,11 +542,16 @@ export class ArcDuel extends Component {
             this.button(this.modal, '返回设置', 422, 67, 0, -225, () => this.show('settings'), true);
         } else if (this.screen === 'pause') {
             heading('战斗暂停');
-            label(this.modal, 'Current map', getMap(this.match.map).name, 22, 0, 114, mint);
-            this.button(this.modal, '继续对决', 396, 65, 0, 50, () => this.resume(), true);
-            this.button(this.modal, '重生成地图', 396, 65, 0, -32, () => this.startMatch());
-            label(this.modal, 'Regenerate hint', '保留地图主题，生成新布局并重新开局', 19, 0, -88, mint);
-            this.button(this.modal, '返回首页', 396, 62, 0, -151, () => this.home());
+            label(this.modal, 'Current map', getMap(this.match.map).name, 22, 0, 157, mint);
+            this.button(this.modal, '继续对决', 396, 65, 0, 85, () => this.resume(), true);
+            const soundText = () => this.audio.enabled ? '声音 · 开启' : '声音 · 关闭';
+            const sound = this.button(this.modal, soundText(), 396, 58, 0, 9, () => {
+                this.audio.toggle();
+                sound.show(soundText());
+            });
+            this.button(this.modal, '重生成地图', 396, 58, 0, -66, () => this.startMatch());
+            label(this.modal, 'Regenerate hint', '保留地图主题，生成新布局并重新开局', 19, 0, -117, mint);
+            this.button(this.modal, '返回首页', 396, 58, 0, -180, () => this.home());
         } else if (this.screen === 'result') {
             const match = this.match;
             heading(match.result === 'win' ? '胜利' : match.result === 'lose' ? '战败' : '平局');

@@ -1,11 +1,19 @@
-import { CELL, WORLD_W, WORLD_H, BODY_W, BODY_H } from '../config/balance';
+import { CELL, WORLD_W, WORLD_H, ORIGINAL_WORLD_H, UNDERGROUND_DEPTH_SCALE, BODY_W, BODY_H } from '../config/balance';
 import { getMap, type Cover, type MapId } from '../config/maps';
 import { SeededRandom } from '../core/SeededRandom';
 
 export const enum TerrainMaterial { Air, Soil, Wood, Leaves, Stone, Brick }
 export const SPAWN_X = [480, 2520] as const;
 
-export interface TerrainQuery { solid(x: number, y: number): boolean; craterRadius?(x: number, y: number, radius: number): number; }
+export interface TerrainQuery {
+    solid(x: number, y: number): boolean;
+    craterRadius?(x: number, y: number, radius: number): number;
+    hardness?(x: number, y: number): number;
+}
+
+export function hardnessAtDepth(depth: number) {
+    return 1 + 7 * (1 - Math.exp(-Math.max(0, depth - 60) / 1500));
+}
 export interface DirtyRect { x: number; y: number; w: number; h: number; }
 export class TerrainGrid implements TerrainQuery {
     readonly cols = WORLD_W / CELL;
@@ -33,7 +41,10 @@ export class TerrainGrid implements TerrainQuery {
             const high = b[1] + offsets[Math.max(1, index)];
             const y = low + (high - low) * (1 - Math.cos(t * Math.PI)) / 2;
             this.originalSurface[col] = y;
-            for (let row = Math.ceil(y / CELL); row < this.rows; row++) this.data[row * this.cols + col] = TerrainMaterial.Soil;
+            const surfaceRow = Math.ceil(y / CELL);
+            const originalRows = ORIGINAL_WORLD_H / CELL - surfaceRow;
+            const bottom = surfaceRow + originalRows * UNDERGROUND_DEPTH_SCALE;
+            for (let row = surfaceRow; row < bottom; row++) this.data[row * this.cols + col] = TerrainMaterial.Soil;
         }
         for (const [center, depth, rx, ry] of map.caves) {
             const x = center + random.between(-32, 32);
@@ -96,9 +107,11 @@ export class TerrainGrid implements TerrainQuery {
         const col = Math.max(0, Math.min(this.cols - 1, Math.floor(x / CELL)));
         return Math.max(0, y - this.originalSurface[col]);
     }
+    hardness(x: number, y: number) {
+        return hardnessAtDepth(this.depth(x, y));
+    }
     craterRadius(x: number, y: number, radius: number) {
-        const depth = Math.max(0, this.depth(x, y) - 60);
-        return radius / (1 + depth / 320);
+        return radius / this.hardness(x, y);
     }
     carve(x: number, y: number, radius: number) {
         radius = this.craterRadius(x, y, radius);
@@ -148,5 +161,5 @@ export function bodyOverlap(t: TerrainQuery, x: number, footY: number) {
 // A read-only local carve overlay for AI support prediction.
 export function carvedView(t: TerrainQuery, x: number, y: number, r: number): TerrainQuery {
     r = t.craterRadius?.(x, y, r) ?? r;
-    return { solid: (px, py) => (Math.floor(px / CELL) * CELL + CELL / 2 - x) ** 2 + (Math.floor(py / CELL) * CELL + CELL / 2 - y) ** 2 > r * r && t.solid(px, py) };
+    return { craterRadius: t.craterRadius?.bind(t), solid: (px, py) => (Math.floor(px / CELL) * CELL + CELL / 2 - x) ** 2 + (Math.floor(py / CELL) * CELL + CELL / 2 - y) ** 2 > r * r && t.solid(px, py) };
 }

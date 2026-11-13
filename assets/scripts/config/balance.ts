@@ -1,5 +1,7 @@
 export const WORLD_W = 3200;
-export const WORLD_H = 1800;
+export const ORIGINAL_WORLD_H = 1800;
+export const UNDERGROUND_DEPTH_SCALE = 3;
+export const WORLD_H = ORIGINAL_WORLD_H * UNDERGROUND_DEPTH_SCALE;
 export const VIEW_H = 800;
 export const CELL = 4;
 export const DT = 1 / 60;
