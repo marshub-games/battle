@@ -1,0 +1,27 @@
+{
+  "name": "Arc Duel",
+  "platform": "bytedance-mini-game",
+  "buildPath": "project://build",
+  "outputName": "bytedance-mini-game",
+  "startScene": "9690e0dd-cbf0-5865-b328-439d9f750eb2",
+  "scenes": [
+    {
+      "url": "db://assets/scenes/Main.scene",
+      "uuid": "9690e0dd-cbf0-5865-b328-439d9f750eb2"
+    }
+  ],
+  "debug": false,
+  "md5Cache": false,
+  "sourceMaps": false,
+  "inlineEnum": true,
+  "polyfills": {
+    "asyncFunctions": true
+  },
+  "packages": {
+    "bytedance-mini-game": {
+      "orientation": "portrait",
+      "appid": "",
+      "useSeparateEngine": false
+    }
+  }
+}

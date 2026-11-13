@@ -1,0 +1,12 @@
+{
+  "name": "battle-cocos",
+  "uuid": "322bea94-1c24-49e3-a905-660be312b0d3",
+  "creator": {
+    "version": "3.8.8"
+  },
+  "scripts": {
+    "build:web": "node tools/build.mjs web-mobile",
+    "build:tiktok": "node tools/build.mjs bytedance-mini-game",
+    "package:tiktok": "node tools/package-tiktok.mjs"
+  }
+}

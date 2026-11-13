@@ -1,0 +1,14 @@
+export const WORLD_W = 3200;
+export const WORLD_H = 1800;
+export const VIEW_H = 800;
+export const CELL = 4;
+export const DT = 1 / 60;
+export const GRAVITY = 420;
+export const BODY_W = 48;
+export const BODY_H = 48;
+export const MAX_ROUNDS = 30;
+export const MAX_HP = 300;
+export const ENERGY = { max: 100, perTurn: 30, perHit: 15, shieldCost: 40, shieldHP: 35, shieldReduction: .5, moveCost: 10, moveDistance: 80, moveLimit: 160, jumpCost: 15 } as const;
+export const JUMP = { angle: 70, power: 75, minSpeed: 120, powerSpeed: 380 } as const;
+export const AI_TIMING = { observe: .75, adjust: 1.8, hold: .45 } as const;
+export const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
