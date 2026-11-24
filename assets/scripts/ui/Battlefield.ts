@@ -1,8 +1,8 @@
 import { Color, Graphics, Label, Node, resources, Sprite, SpriteFrame, Texture2D, UITransform } from 'cc';
-import { createProjectiles, advanceProjectile } from '../combat/Ballistics';
+import { createProjectiles, advanceProjectile, impactProjectiles } from '../combat/Ballistics';
 import { jumpPreview } from '../combat/CharacterSystem';
 import { WORLD_W, WORLD_H, CELL, DT } from '../config/balance';
-import { terrainBlasts, WEAPONS } from '../config/weapons';
+import { blastProfile, projectileFuseDuration, terrainBlasts, WEAPONS } from '../config/weapons';
 import { getMap, type MapId } from '../config/maps';
 import type { MatchState } from '../core/MatchState';
 import type { Projectile, Explosion, Shot } from '../core/types';
@@ -124,11 +124,13 @@ export class Battlefield {
     burst(e: Explosion) {
         this.lastImpact = e;
         const w = WEAPONS[e.weapon];
-        for (const blast of terrainBlasts(e.weapon, e.x, e.y)) {
+        const profile = blastProfile(e);
+        for (const blast of terrainBlasts(e)) {
             this.flash(blast.x, blast.y, this.match.terrain.craterRadius(blast.x, blast.y, blast.radius), w.color);
         }
-        const strength = this.match.terrain.craterRadius(e.x, e.y, w.crater) / w.crater;
-        if (!this.lowQuality) this.shake = .16;
+        if (!profile.crater) this.flash(e.x, e.y, profile.radius, w.color);
+        const strength = profile.crater ? this.match.terrain.craterRadius(e.x, e.y, profile.crater) / profile.crater : .25;
+        if (!this.lowQuality && e.stage !== 'flame') this.shake = .16;
         for (let i = 0; i < Math.max(4, Math.round((this.lowQuality ? 8 : 22) * strength)); i++) {
             const angle = Math.random() * Math.PI * 2;
             const speed = (70 + Math.random() * 200) * Math.sqrt(strength);
@@ -231,6 +233,18 @@ export class Battlefield {
                 g.fillCircle(point.x, point.y, (1.6 + progress * 3) / rig.zoom);
             });
             const radius = Math.max(8, 4 / rig.zoom);
+            if (p.stage === 'flame') {
+                const size = radius * (1.5 + Math.sin(match.elapsed * 18 + p.x) * .25);
+                g.fillStyle(0xff6a35, .7);
+                g.fillTriangle(p.x - size, p.y + 4, p.x, p.y - size * 2, p.x + size, p.y + 4);
+                g.fillStyle(0xffe38a);
+                g.fillTriangle(p.x - size * .45, p.y + 2, p.x, p.y - size * 1.3, p.x + size * .45, p.y + 2);
+                continue;
+            }
+            if (p.stage === 'strike') {
+                g.fillStyle(WEAPONS[p.weapon].color);
+                g.fillTriangle(p.x - radius, p.y - radius * 2, p.x + radius, p.y - radius * 2, p.x, p.y + radius * 2);
+            }
             g.fillStyle(0xffd463, .45);
             g.fillCircle(p.x, p.y, radius * 1.55);
             g.fillStyle(0x19345d);
@@ -239,6 +253,12 @@ export class Battlefield {
             g.fillCircle(p.x, p.y, radius * .75);
             g.fillStyle(0xfff8dc);
             g.fillCircle(p.x - radius * .22, p.y - radius * .24, radius * .24);
+            if (p.fuse !== undefined) {
+                const width = 28 / rig.zoom, y = p.y - radius * 2;
+                g.fillStyle(0x19345d); g.fillRect(p.x - width / 2, y, width, 4 / rig.zoom);
+                g.fillStyle(p.weapon === 'sticky' ? 0xf5adf3 : 0xffe38a);
+                g.fillRect(p.x - width / 2, y, width * Math.min(1, p.fuse / projectileFuseDuration(p)), 4 / rig.zoom);
+            }
         }
         for (const ring of this.rings) {
             ring.age += dt;
@@ -382,11 +402,16 @@ export class Battlefield {
     }
     private trajectoryPreview(id: 0 | 1, shot: Shot, ticks: number) {
         const points: { x: number; y: number }[] = [];
-        const [p] = createProjectiles(this.match.actors[id], shot);
-        if (!p) return points;
-        for (let i = 0; i < ticks && p.active; i++) {
-            advanceProjectile(p, this.match.terrain, this.match.actors, DT);
-            if (i % 3 === 0) points.push({ x: p.x, y: p.y });
+        const projectiles = createProjectiles(this.match.actors[id], shot);
+        for (let i = 0; i < ticks && projectiles.some(p => p.active); i++) {
+            const children: Projectile[] = [];
+            for (const p of projectiles) {
+                if (!p.active) continue;
+                const impact = advanceProjectile(p, this.match.terrain, this.match.actors, DT);
+                if (impact) children.push(...impactProjectiles(p, impact));
+                if (i % 3 === 0) points.push({ x: p.x, y: p.y });
+            }
+            projectiles.push(...children);
         }
         return points;
     }

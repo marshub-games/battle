@@ -1,5 +1,5 @@
 import { BODY_W, BODY_H, CELL, ENERGY, clamp } from '../config/balance';
-import { WEAPONS } from '../config/weapons';
+import { blastProfile } from '../config/weapons';
 import type { Actor, Explosion } from '../core/types';
 import type { TerrainQuery } from '../terrain/TerrainGrid';
 
@@ -11,7 +11,7 @@ export function shieldedDamage(amount: number, shield: number) {
 
 export function explosionDamage(e: Explosion, actor: Actor, terrain: TerrainQuery) {
     if (actor.hp <= 0) return 0;
-    const w = WEAPONS[e.weapon];
+    const w = blastProfile(e);
     const tx = clamp(e.x, actor.x - BODY_W / 2, actor.x + BODY_W / 2);
     const ty = clamp(e.y, actor.y - BODY_H, actor.y);
     const distance = Math.hypot(tx - e.x, ty - e.y);

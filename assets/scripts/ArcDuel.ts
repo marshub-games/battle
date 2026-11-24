@@ -6,7 +6,7 @@ import { REWARDED_AD_UNIT_ID } from './config/platform';
 import type { Difficulty, EnergyAction, Shot } from './core/types';
 import { ENERGY, JUMP, MAX_HP } from './config/balance';
 import { getMap, MAPS, type MapId } from './config/maps';
-import { PULSE_DRAIN, WEAPONS, WEAPON_IDS, type WeaponId } from './config/weapons';
+import { WEAPONS, WEAPON_IDS, type WeaponId } from './config/weapons';
 import { AimScales } from './ui/AimScales';
 import { Battlefield } from './ui/Battlefield';
 import { BattleAudio, readPreference, savePreference } from './ui/BattleAudio';
@@ -154,11 +154,11 @@ export class ArcDuel extends Component {
                     this.battlefield.fire();
                     this.audio.play('fire', WEAPONS[event.shot.weapon].sound);
                     break;
-                case 'pulse-hit': this.battlefield.flash(event.x, event.y, 92, 0xbb8bff, '下回合 −' + PULSE_DRAIN + ' 能量'); this.audio.play('shield-hit'); break;
-                case 'blink': this.battlefield.flash(event.x, event.y, 80, 0x72e3ec, '相位传送', true); this.audio.play('drill'); break;
-                case 'blink-failed': this.battlefield.flash(event.x, event.y, 60, 0x72e3ec, '没有安全落点', true); break;
-                case 'corrode': this.battlefield.flash(event.x, event.y, 82, 0xc4f36b, '−' + event.amount + ' 护盾'); this.audio.play('shield-hit'); break;
-                case 'starfall-split': this.battlefield.flash(event.x, event.y, 66, 0xffd56c); this.audio.play('bounce'); break;
+                case 'weapon-effect':
+                    if (event.kind !== 'bounce') this.battlefield.flash(event.x, event.y, 60, WEAPONS[event.weapon].color,
+                        { stick: '黏附 · 即将引爆', cluster: '集束散开', ignite: '燃烧区域', airstrike: '空袭锁定' }[event.kind]);
+                    this.audio.play(event.kind === 'bounce' || event.kind === 'cluster' ? 'bounce' : 'fire', WEAPONS[event.weapon].sound);
+                    break;
                 case 'damage':
                     this.battlefield.damage(event.damage.x, event.damage.y, event.damage.amount);
                     if (event.damage.cause !== 'fall') this.audio.play('hit');
@@ -332,6 +332,8 @@ export class ArcDuel extends Component {
         paint(panel, '#152c4c', -252, 85, 504, 90, 20);
         paint(panel, '#45658e', -245, 165, 490, 2, 1);
         this.weaponDetail = label(this.bottomHud, 'Selected ammunition', '', 18, 0, 215, mint, true);
+        this.weaponDetail.overflow = Label.Overflow.SHRINK;
+        this.weaponDetail.node.getComponent(UITransform)!.setContentSize(504, 34);
         label(this.bottomHud, 'Weapon scroll hint', '左右拖动选择炮弹', 14, 0, 186, paper, true);
         const weaponStrip = uiNode(this.bottomHud, 'Weapon scroll', WEAPON_VIEW_WIDTH, 90, 0, 130);
         const viewport = uiNode(weaponStrip, 'Weapon viewport', WEAPON_VIEW_WIDTH, 90);
@@ -642,7 +644,7 @@ export class ArcDuel extends Component {
                 '拖动下方刻度，单独调整力度。',
                 '普通弹免费，特殊弹消耗能量。',
                 '命中 +15 能量，每次换回合 +30。',
-                '护盾弹原地部署，也会结束回合。',
+                '榴弹可反弹，空袭会被顶部掩体挡住。',
                 '跳跃需先瞄准，再点「确认跳跃」。',
                 '爆炸破坏地形，高处掉落会受伤。',
             ];

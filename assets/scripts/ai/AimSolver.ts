@@ -1,36 +1,32 @@
 import { clamp } from '../config/balance';
-import { CORRODE_SHIELD, PULSE_DRAIN, terrainBlasts, WEAPONS, WEAPON_IDS } from '../config/weapons';
+import { blastProfile, terrainBlasts, WEAPONS, WEAPON_IDS } from '../config/weapons';
 import { simulateShot } from '../combat/Ballistics';
 import { explosionDamage, shieldedDamage } from '../combat/DamageSystem';
 import type { Actor, Shot, Difficulty } from '../core/types';
 import { carvedView, supported, type TerrainGrid, type TerrainQuery } from '../terrain/TerrainGrid';
 
 export function scoreShot(actor: Actor, target: Actor, terrain: TerrainGrid, shot: Shot) {
-    const explosions = simulateShot(actor, shot, terrain, actor.id === 0 ? [actor, target] : [target, actor]);
     let score = -WEAPONS[shot.weapon].energy * .18;
-    let enemyShield = target.shield, ownShield = actor.shield, enemyHP = target.hp;
-    if (!explosions.length) score -= 20;
-    for (const e of explosions) {
-        const enemyBlast = explosionDamage(e, target, terrain), ownBlast = explosionDamage(e, actor, terrain);
-        if (enemyBlast > 0 && e.weapon === 'corrode') {
-            const stripped = Math.min(CORRODE_SHIELD, enemyShield);
-            enemyShield -= stripped;
-            score += stripped * .55;
-        }
-        const enemy = shieldedDamage(enemyBlast, enemyShield), own = shieldedDamage(ownBlast, ownShield);
-        enemyShield -= enemy.absorbed; ownShield -= own.absorbed;
-        const damage = enemy.damage;
-        score += damage + enemy.absorbed * .4 - own.damage * 1.8 - own.absorbed * .5;
-        if (enemyHP > 0 && damage >= enemyHP) score += 50;
-        enemyHP -= damage;
-        if (damage > 0 && e.weapon === 'pulse') score += PULSE_DRAIN * .35;
-        const view = terrainBlasts(e.weapon, e.x, e.y).reduce(
-            (ground, blast) => carvedView(ground, blast.x, blast.y, blast.radius), terrain as TerrainQuery);
-        if (!supported(view, target.x, target.y)) score += 6;
-        if (!supported(view, actor.x, actor.y)) score -= 10;
-        score -= Math.min(12, Math.abs(e.x - target.x) / 180);
-    }
-    return score;
+    let detonations = 0;
+    simulateShot(actor, shot, terrain, actor.id === 0 ? [actor, target] : [target, actor], (e, ground, ghosts) => {
+        if (!blastProfile(e).radius) return;
+        detonations++;
+        const enemyActor = ghosts[target.id], ownActor = ghosts[actor.id];
+        const enemy = shieldedDamage(explosionDamage(e, enemyActor, ground), enemyActor.shield);
+        const own = shieldedDamage(explosionDamage(e, ownActor, ground), ownActor.shield);
+        score += Math.min(enemyActor.hp, enemy.damage) + enemy.absorbed * .4 - Math.min(ownActor.hp, own.damage) * 1.8 - own.absorbed * .5;
+        if (enemyActor.hp > 0 && enemy.damage >= enemyActor.hp) score += 50;
+        if (ownActor.hp > 0 && own.damage >= ownActor.hp) score -= 90;
+        enemyActor.shield -= enemy.absorbed; ownActor.shield -= own.absorbed;
+        enemyActor.hp = Math.max(0, enemyActor.hp - enemy.damage);
+        ownActor.hp = Math.max(0, ownActor.hp - own.damage);
+        const view = terrainBlasts(e).reduce(
+            (before, blast) => carvedView(before, blast.x, blast.y, blast.radius), ground as TerrainQuery);
+        if (supported(ground, enemyActor.x, enemyActor.y) && !supported(view, enemyActor.x, enemyActor.y)) score += 6;
+        if (supported(ground, ownActor.x, ownActor.y) && !supported(view, ownActor.x, ownActor.y)) score -= 10;
+        score -= Math.min(3, Math.abs(e.x - enemyActor.x) / 500);
+    });
+    return score - (detonations ? 0 : 20);
 }
 
 export class AimSolver {
@@ -45,12 +41,11 @@ export class AimSolver {
     readonly terrainVersion: number;
     constructor(private actor: Actor, private target: Actor, private terrain: TerrainGrid, difficulty: Difficulty) {
         this.terrainVersion = terrain.version;
-        const angles = difficulty === 'easy' ? [28, 44, 60, 76] : [22, 36, 50, 64, 78];
-        const powers = [40, 52, 64, 76, 88, 100];
+        const angles = difficulty === 'easy' ? [44, 68, 28] : [50, 70, 30, 80, 20];
+        const powers = [76, 100, 52];
         const direction = target.x > actor.x ? 1 : -1;
-        const affordable = WEAPON_IDS.filter(weapon => actor.ammo[weapon] > 0 && actor.energy >= WEAPONS[weapon].energy);
-        const attacks = affordable.filter(weapon => WEAPONS[weapon].damage > 0);
-        // Interleave weapon types so the search budget covers every affordable attack.
+        const attacks = WEAPON_IDS.filter(weapon => actor.ammo[weapon] > 0 && actor.energy >= WEAPONS[weapon].energy);
+        // High/low arcs and every weapon are interleaved before the refinement budget.
         for (const angle of angles) for (const power of powers) for (const weapon of attacks) {
             this.candidates.push({ weapon, angle, power, direction });
         }
@@ -64,7 +59,6 @@ export class AimSolver {
                 if (this.refined) { this.done = true; break; }
                 this.refined = true;
                 const best = { ...this.best };
-                if (WEAPONS[best.weapon].speed === 0) { this.done = true; break; }
                 for (const da of [-6, -3, 0, 3, 6]) for (const dp of [-6, -3, 0, 3, 6]) this.candidates.push({ ...best, angle: clamp(best.angle + da, 5, 85), power: clamp(best.power + dp, 10, 100) });
             }
             const shot = this.candidates[this.index++];
