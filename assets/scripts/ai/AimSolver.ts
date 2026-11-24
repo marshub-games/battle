@@ -1,16 +1,11 @@
-import { clamp, MAX_HP } from '../config/balance';
-import { AEGIS_SHIELD, CORRODE_SHIELD, PULSE_DRAIN, REPAIR_HP, terrainBlasts, WEAPONS, WEAPON_IDS } from '../config/weapons';
+import { clamp } from '../config/balance';
+import { CORRODE_SHIELD, PULSE_DRAIN, terrainBlasts, WEAPONS, WEAPON_IDS } from '../config/weapons';
 import { simulateShot } from '../combat/Ballistics';
 import { explosionDamage, shieldedDamage } from '../combat/DamageSystem';
 import type { Actor, Shot, Difficulty } from '../core/types';
 import { carvedView, supported, type TerrainGrid, type TerrainQuery } from '../terrain/TerrainGrid';
 
 export function scoreShot(actor: Actor, target: Actor, terrain: TerrainGrid, shot: Shot) {
-    if (shot.weapon === 'aegis') {
-        const missing = AEGIS_SHIELD - actor.shield;
-        return missing * (actor.hp < MAX_HP * .5 ? .38 : .22) - 7;
-    }
-    if (shot.weapon === 'repair') return Math.min(REPAIR_HP, MAX_HP - actor.hp) * .67 - 7;
     const explosions = simulateShot(actor, shot, terrain, actor.id === 0 ? [actor, target] : [target, actor]);
     let score = -WEAPONS[shot.weapon].energy * .18;
     let enemyShield = target.shield, ownShield = actor.shield, enemyHP = target.hp;
@@ -54,8 +49,6 @@ export class AimSolver {
         const powers = [40, 52, 64, 76, 88, 100];
         const direction = target.x > actor.x ? 1 : -1;
         const affordable = WEAPON_IDS.filter(weapon => actor.ammo[weapon] > 0 && actor.energy >= WEAPONS[weapon].energy);
-        if (affordable.includes('aegis') && actor.shield < AEGIS_SHIELD) this.candidates.push({ weapon: 'aegis', angle: 45, power: 75, direction });
-        if (affordable.includes('repair') && actor.hp < MAX_HP) this.candidates.push({ weapon: 'repair', angle: 45, power: 75, direction });
         const attacks = affordable.filter(weapon => WEAPONS[weapon].damage > 0);
         // Interleave weapon types so the search budget covers every affordable attack.
         for (const angle of angles) for (const power of powers) for (const weapon of attacks) {

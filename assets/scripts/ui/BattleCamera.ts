@@ -68,6 +68,10 @@ export class BattleCamera {
     }
 
     setFlight(active: boolean) { this.flight = active; }
+    pan(dx: number, dy: number) {
+        // UI Y points up; world Y points down. Pan at twice the touch distance.
+        this.target(this.x - dx * 2 / this.zoom, this.y + dy * 2 / this.zoom, true);
+    }
     focusActor(x: number, footY: number, direction: number, instant = false) {
         this.target(x + this.viewWidth * .16 * direction, footY - this.viewHeight * .14, instant);
     }

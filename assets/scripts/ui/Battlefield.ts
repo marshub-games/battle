@@ -26,6 +26,9 @@ export class Battlefield {
     private readonly openingLabels: Label[];
 
     get isOpening() { return this.cameraRig.isOpening; }
+    private panning = false;
+    private playerView: { phase: MatchState['phase']; active: number; elapsed: number } | null = null;
+    get isPanning() { return this.panning; }
     private readonly trails = new Map<Projectile, Point[]>();
     private particles: Particle[] = [];
     private rings: Ring[] = [];
@@ -67,8 +70,13 @@ export class Battlefield {
 
     reset(match: MatchState) {
         this.match = match;
+        this.panning = false;
+        this.playerView = null;
         const [player, opponent] = match.actors;
         this.cameraRig.startOpening(player.x, player.y, opponent.y);
+        this.openingLabels.forEach((tag, id) => {
+            tag.string = (id === 0 ? '玩家' : '机器人') + '\n' + match.terrain.positionNames[id];
+        });
         this.lastImpact = null;
         this.previewKey = '';
         this.shake = 0;
@@ -96,6 +104,23 @@ export class Battlefield {
         this.trails.clear();
     }
 
+    beginPan() {
+        if (!this.match || this.isOpening || this.match.phase === 'over' || this.panning) return false;
+        this.panning = true;
+        this.playerView = null;
+        return true;
+    }
+
+    pan(dx: number, dy: number) {
+        if (this.panning) this.cameraRig.pan(dx, dy);
+    }
+
+    endPan() {
+        if (!this.panning) return;
+        this.panning = false;
+        this.playerView = { phase: this.match.phase, active: this.match.active, elapsed: 0 };
+    }
+
     burst(e: Explosion) {
         this.lastImpact = e;
         const w = WEAPONS[e.weapon];
@@ -115,7 +140,7 @@ export class Battlefield {
     flash(x: number, y: number, radius: number, color: number, message?: string, focus = false) {
         this.rings.push({ x, y, age: 0, radius, color });
         if (message) this.floatText(x, y - 50, message);
-        if (focus) this.lastImpact = { x, y, weapon: 'aegis' };
+        if (focus) this.lastImpact = { x, y, weapon: 'shell' };
     }
 
     damage(x: number, y: number, amount: number) {
@@ -250,6 +275,19 @@ export class Battlefield {
         const { phase } = this.match;
         const rig = this.cameraRig;
         const match = this.match;
+        if (this.panning) return;
+        if (this.playerView) {
+            this.playerView.elapsed += dt;
+            // Finish returning before resuming automatic tracking on a new action.
+            if (this.playerView.elapsed < .65 || (this.playerView.phase === phase && this.playerView.active === match.active)) {
+                const player = match.actors[0];
+                rig.setFlight(false);
+                rig.focusActor(player.x, player.y, shot.direction);
+                rig.step(dt, aiming);
+                return;
+            }
+            this.playerView = null;
+        }
         rig.setFlight(phase === 'flight' || phase === 'resolve');
         if (phase === 'flight') {
             const projectiles = match.projectiles.filter(p => p.active);
@@ -291,30 +329,55 @@ export class Battlefield {
     private paintSky(map: MapId) {
         const g = this.sky;
         g.clear();
-        const colors = {
-            valley: ['#65d5ee', '#c4eeed', '#a8cdef', '#83b8e8', '#68acd5'],
-            mesa: ['#71cdef', '#ffddb6', '#e4bdd5', '#ce96c2', '#b88aad'],
-            dunes: ['#6fd6f0', '#fff0bb', '#ddd0b9', '#e3bc89', '#d0a579'],
-        }[map === 'mesa' || map === 'dunes' ? map : 'valley'];
+        const colors = getMap(map).backdrop;
+        // The painted valley is specific to this biome; others use their own silhouettes.
+        this.landscape.node.active = map === 'valley';
         this.landscape.color = new Color(getMap(map).sky);
         const width = this.width + 4;
         const height = this.height + 4;
         paint(g, colors[0], -width / 2, -height / 2, width, height);
         paint(g, colors[1], -width / 2, -height / 2, width, height * .61);
         g.fillColor = new Color('#f8efc1');
-        g.circle(width * .24, height * .25, 44);
+        g.circle(width * .24, height * .25, map === 'mesa' ? 64 : 44);
         g.fill();
         for (let layer = 0; layer < 3; layer++) {
             g.fillColor = new Color(colors[layer + 2]);
             g.moveTo(-width / 2, -height / 2);
             for (let i = 0; i <= 48; i++) {
                 const t = i / 48;
-                const y = height * (.1 - layer * .08) + Math.sin(t * 11 + layer * 1.1) * (45 + layer * 8) + Math.cos(t * 21 + layer) * 20;
+                const baseline = height * (.1 - layer * .08);
+                const y = map === 'mesa' ? baseline + Math.floor(Math.sin(t * 18 + layer) * 2) * 28
+                    : map === 'dunes' ? baseline + Math.sin(t * 9 + layer * 1.8) * (34 + layer * 9)
+                    : baseline + Math.sin(t * 11 + layer * 1.1) * (45 + layer * 8) + Math.cos(t * 21 + layer) * 20;
                 g.lineTo(width * (t - .5), y);
             }
             g.lineTo(width / 2, -height / 2);
             g.close();
             g.fill();
+            if (map === 'forest') {
+                for (let i = 0; i < 13; i++) {
+                    const x = width * (i / 12 - .5) + layer * 11;
+                    const y = height * (.08 - layer * .08);
+                    const size = 54 + (i * 37 + layer * 23) % 70;
+                    g.moveTo(x - size * .28, y); g.lineTo(x, y + size); g.lineTo(x + size * .28, y); g.close(); g.fill();
+                    g.rect(x - 4, y - 40, 8, 50); g.fill();
+                }
+            } else if (map === 'forts') {
+                for (const side of [-1, 1]) {
+                    const x = side * width * .3 + layer * 13;
+                    const y = height * (.06 - layer * .08);
+                    g.rect(x - 51, y - 50, 102, 90); g.rect(x - 63, y - 50, 30, 127); g.rect(x + 33, y - 50, 30, 127);
+                    for (let i = 0; i < 7; i++) g.rect(x - 63 + i * 19, y + (i < 2 || i > 4 ? 77 : 40), 10, 12);
+                    g.fill();
+                }
+            } else if (map === 'grove') {
+                for (let i = 0; i < 8; i++) {
+                    const x = width * (i / 7 - .5) + layer * 19;
+                    const y = height * (.03 - layer * .08);
+                    const size = 65 + (i * 43 + layer * 29) % 85;
+                    g.roundRect(x - 17, y - 50, 34, size + 50, 15); g.fill();
+                }
+            }
         }
     }
     private trajectoryPreview(id: 0 | 1, shot: Shot, ticks: number) {

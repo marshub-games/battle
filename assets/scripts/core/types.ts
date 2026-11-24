@@ -13,7 +13,7 @@ export type JumpAim = Pick<Shot, 'angle' | 'power'>;
 export interface Projectile {
     x: number; y: number; vx: number; vy: number; age: number;
     weapon: WeaponId; owner: ActorId; clearedOwner: boolean;
-    bounced?: boolean; bomblet: boolean; active: boolean;
+    drillRemaining?: number; bomblet: boolean; active: boolean;
 }
 export interface Explosion { x: number; y: number; weapon: WeaponId; direct?: ActorId; }
 export type Phase = 'aim' | 'ai' | 'flight' | 'resolve' | 'over';

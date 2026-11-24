@@ -1,7 +1,7 @@
 import { DT, MAX_ROUNDS, MAX_HP, WORLD_H, CELL, ENERGY, AI_TIMING, JUMP, clamp } from '../config/balance';
-import { AEGIS_SHIELD, CORRODE_SHIELD, isSelfDeploy, PULSE_DRAIN, REPAIR_HP, terrainBlasts, WEAPONS, WEAPON_IDS, type WeaponId } from '../config/weapons';
+import { CORRODE_SHIELD, PULSE_DRAIN, terrainBlasts, WEAPONS, WEAPON_IDS, type WeaponId } from '../config/weapons';
 import type { MapId } from '../config/maps';
-import { TerrainGrid, SPAWN_X, bodyOverlap, supported } from '../terrain/TerrainGrid';
+import { TerrainGrid, bodyOverlap, supported } from '../terrain/TerrainGrid';
 import { createProjectiles, advanceProjectile, blinkLanding, splitStarfall } from '../combat/Ballistics';
 import { explosionDamage, shieldedDamage } from '../combat/DamageSystem';
 import { beginJump, stepActor, travelPosition } from '../combat/CharacterSystem';
@@ -14,9 +14,9 @@ export type MatchEvent = { type: 'explosion'; explosion: Explosion } | { type: '
     | { type: 'fire'; actor: ActorId; shot: Shot } | { type: 'turn' | 'over' }
     | { type: 'action'; action: EnergyAction; actor: ActorId; x: number }
     | { type: 'land'; actor: ActorId; x: number; impact: number }
-    | { type: 'shield-hit' | 'energy' | 'ricochet-bounce'; x: number }
-    | { type: 'shield-deploy' | 'pulse-hit' | 'starfall-split' | 'blink-failed' | 'blink'; x: number; y: number }
-    | { type: 'repair' | 'corrode'; x: number; y: number; amount: number };
+    | { type: 'shield-hit' | 'energy'; x: number }
+    | { type: 'pulse-hit' | 'starfall-split' | 'blink-failed' | 'blink'; x: number; y: number }
+    | { type: 'corrode'; x: number; y: number; amount: number };
 export class MatchState {
     terrain: TerrainGrid;
     actors: [Actor, Actor];
@@ -52,7 +52,7 @@ export class MatchState {
         this.random = new SeededRandom(seed);
         this.terrain = new TerrainGrid(map, seed);
         this.actors = [0, 1].map(id => {
-            const x = SPAWN_X[id];
+            const x = this.terrain.spawnX[id];
             const y = this.terrain.spawnY(x);
             return { id: id as ActorId, x, y, hp: MAX_HP, vy: 0, fallStart: y, grounded: true, energy: 0, energyDrain: 0, shield: 0, moved: 0, jumped: false, shieldBought: false, motion: null, ammo: Object.fromEntries(WEAPON_IDS.map(k => [k, WEAPONS[k].ammo])) as Actor['ammo'] };
         }) as [Actor, Actor];
@@ -61,6 +61,15 @@ export class MatchState {
     get ready() {
         const a = this.actors[this.active];
         return !this.paused && (this.phase === 'aim' || this.phase === 'ai') && a.hp > 0 && a.grounded && !a.motion;
+    }
+    get canRefillEnergy() {
+        return this.active === 0 && this.phase === 'aim' && this.ready && this.actors[0].energy < ENERGY.max;
+    }
+    refillEnergy() {
+        if (!this.canRefillEnergy) return 0;
+        const amount = ENERGY.max - this.actors[0].energy;
+        this.actors[0].energy = ENERGY.max;
+        return amount;
     }
     canUse(action: EnergyAction, direction: 1 | -1 = 1) {
         if (!this.ready) return false;
@@ -90,8 +99,7 @@ export class MatchState {
     canFire(weapon: WeaponId) {
         const actor = this.actors[this.active];
         return this.ready && Object.prototype.hasOwnProperty.call(WEAPONS, weapon) && actor.ammo[weapon] > 0 &&
-            actor.energy >= WEAPONS[weapon].energy && (weapon !== 'aegis' || actor.shield < AEGIS_SHIELD) &&
-            (weapon !== 'repair' || actor.hp < MAX_HP);
+            actor.energy >= WEAPONS[weapon].energy;
     }
     fire(shot: Shot) {
         if (!this.canFire(shot.weapon) || !Number.isFinite(shot.angle) || !Number.isFinite(shot.power)) return false;
@@ -105,20 +113,7 @@ export class MatchState {
         this.shots.push({ tick: this.ticks, actor: actor.id, shot: safe });
         this.solver = null;
         this.events.push({ type: 'fire', actor: actor.id, shot: safe });
-        if (isSelfDeploy(safe.weapon)) {
-            this.phase = 'resolve';
-            this.resolveTime = 0;
-            if (safe.weapon === 'aegis') {
-                actor.shield = AEGIS_SHIELD;
-                this.events.push({ type: 'shield-deploy', x: actor.x, y: actor.y - 34 });
-            } else {
-                const amount = Math.min(REPAIR_HP, MAX_HP - actor.hp);
-                actor.hp += amount;
-                this.events.push({ type: 'repair', x: actor.x, y: actor.y - 34, amount });
-            }
-        } else {
-            this.phase = 'flight';
-        }
+        this.phase = 'flight';
         return true;
     }
     think(budget = 4) {
@@ -173,9 +168,9 @@ export class MatchState {
             const spawned: Projectile[] = [];
             for (const p of this.projectiles) {
                 if (!p.active) continue;
-                const hadBounced = p.bounced;
-                const e = advanceProjectile(p, this.terrain, this.actors, dt);
-                if (!hadBounced && p.bounced) this.events.push({ type: 'ricochet-bounce', x: p.x });
+                const e = advanceProjectile(p, this.terrain, this.actors, dt, (x, y, radius) => {
+                    this.terrain.carve(x, y, radius * this.terrain.hardness(x, y));
+                });
                 if (!e) {
                     if (p.weapon === 'blink' && !p.active) {
                         const owner = this.actors[p.owner];

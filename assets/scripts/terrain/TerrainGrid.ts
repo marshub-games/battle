@@ -3,7 +3,6 @@ import { getMap, type Cover, type MapId } from '../config/maps';
 import { SeededRandom } from '../core/SeededRandom';
 
 export const enum TerrainMaterial { Air, Soil, Wood, Leaves, Stone, Brick }
-export const SPAWN_X = [480, 2520] as const;
 
 export interface TerrainQuery {
     solid(x: number, y: number): boolean;
@@ -21,15 +20,23 @@ export class TerrainGrid implements TerrainQuery {
     readonly data = new Uint8Array(this.cols * this.rows);
     private readonly originalSurface = new Float32Array(this.cols);
     readonly mapPalette: readonly number[];
+    readonly spawnX: readonly [number, number];
+    readonly layoutName: string;
+    readonly positionNames: readonly [string, string];
     version = 0;
     dirty: DirtyRect | null = null;
     constructor(mapId: MapId = 'valley', seed = 1729) {
         const map = getMap(mapId);
         const random = new SeededRandom(seed);
+        const layoutRandom = new SeededRandom(seed ^ 0x51ed270b);
+        const layout = map.layouts[Math.floor(layoutRandom.next() * map.layouts.length)];
+        this.spawnX = layout.spawns;
+        this.layoutName = layout.name;
+        this.positionNames = layout.spawns.map(x => map.positions.find(position => position[1] === x)![0]) as [string, string];
         this.mapPalette = map.palette;
         const offsets = map.points.map(([x]) => {
-            const distance = Math.min(...SPAWN_X.map(spawn => Math.abs(spawn - x)));
-            return random.between(-30, 30) * Math.min(1, Math.max(0, (distance - 180) / 220));
+            const distance = Math.min(...map.positions.map(([, positionX]) => Math.abs(positionX - x)));
+            return random.between(-map.roughness, map.roughness) * Math.min(1, Math.max(0, (distance - 180) / 160));
         });
         for (let col = 0; col < this.cols; col++) {
             const x = col * CELL;
@@ -44,11 +51,15 @@ export class TerrainGrid implements TerrainQuery {
             const surfaceRow = Math.ceil(y / CELL);
             const originalRows = ORIGINAL_WORLD_H / CELL - surfaceRow;
             const bottom = surfaceRow + originalRows * UNDERGROUND_DEPTH_SCALE;
-            for (let row = surfaceRow; row < bottom; row++) this.data[row * this.cols + col] = TerrainMaterial.Soil;
+            const masonryDepth = map.masonry?.find(([left, width]) => x >= left && x < left + width)?.[2] ?? 0;
+            for (let row = surfaceRow; row < bottom; row++) {
+                this.data[row * this.cols + col] = (row - surfaceRow) * CELL < masonryDepth ? TerrainMaterial.Brick : TerrainMaterial.Soil;
+            }
         }
         for (const [center, depth, rx, ry] of map.caves) {
-            const x = center + random.between(-32, 32);
-            const y = depth + random.between(-20, 20);
+            // Keep narrow pillars intact and the two forts' caves mirrored.
+            const x = center + (map.id === 'forts' ? 0 : random.between(-12, 12));
+            const y = depth + (map.id === 'forts' ? 0 : random.between(-10, 10));
             for (let row = Math.max(0, Math.floor((y - ry) / CELL)); row < Math.min(this.rows, Math.ceil((y + ry) / CELL)); row++) {
                 for (let col = Math.max(0, Math.floor((x - rx) / CELL)); col < Math.min(this.cols, Math.ceil((x + rx) / CELL)); col++) {
                     if (((col * CELL + CELL / 2 - x) / rx) ** 2 + ((row * CELL + CELL / 2 - y) / ry) ** 2 <= 1) this.data[row * this.cols + col] = 0;
@@ -56,10 +67,10 @@ export class TerrainGrid implements TerrainQuery {
             }
         }
         // A shared offset on symmetric forts keeps their cover fair across seeds.
-        const fortOffset = random.between(-19, 19);
+        const fortOffset = random.between(-8, 8);
         for (const [kind, x, width, height] of map.cover) {
-            const offset = map.id === 'forts' ? fortOffset * (x < WORLD_W / 2 ? 1 : -1) : random.between(-25, 25);
-            const scale = map.id === 'forts' ? 1 : random.between(.88, 1.09);
+            const offset = map.id === 'forts' ? fortOffset * (x < WORLD_W / 2 ? 1 : -1) : random.between(-10, 10);
+            const scale = map.id === 'forts' ? 1 : random.between(.94, 1.06);
             this.placeCover(kind, x + offset, width * scale, height * scale);
         }
         this.dirty = { x: 0, y: 0, w: WORLD_W, h: WORLD_H };

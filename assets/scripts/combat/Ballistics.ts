@@ -1,5 +1,5 @@
 import { BODY_W, BODY_H, CELL, DT, GRAVITY, WORLD_W, WORLD_H, clamp } from '../config/balance';
-import { isSelfDeploy, WEAPONS } from '../config/weapons';
+import { DRILL_DISTANCE, DRILL_SPEED, DRILL_RADIUS, WEAPONS } from '../config/weapons';
 import type { Actor, Projectile, Shot, Explosion } from '../core/types';
 import { bodyOverlap, circleSolid, supported, type TerrainQuery } from '../terrain/TerrainGrid';
 
@@ -8,7 +8,6 @@ export function actorHit(a: Actor, x: number, y: number, r = 0) {
 }
 export function createProjectiles(actor: Actor, shot: Shot): Projectile[] {
     const w = WEAPONS[shot.weapon];
-    if (isSelfDeploy(shot.weapon)) return [];
     return [launchProjectile(actor, shot, w.speed)];
 }
 
@@ -21,54 +20,51 @@ function launchProjectile(actor: Actor, shot: Shot, speedBonus: number): Project
         age: 0, weapon: shot.weapon, owner: actor.id, clearedOwner: false, bomblet: false, active: true,
     };
 }
-export function advanceProjectile(p: Projectile, t: TerrainQuery, actors: Actor[], dt = DT): Explosion | null {
+export function advanceProjectile(p: Projectile, t: TerrainQuery, actors: Actor[], dt = DT, drill?: (x: number, y: number, radius: number) => void): Explosion | null {
     if (!p.active) return null;
     p.age += dt;
     const explode = (direct?: 0 | 1): Explosion => { p.active = false; return { x: p.x, y: p.y, weapon: p.weapon, direct }; };
     if (p.age > 8 || p.x < -150 || p.x > WORLD_W + 150 || p.y > WORLD_H + 50 || p.y < -1800) { p.active = false; return null; }
-    p.vy += GRAVITY * dt;
-    const dx = p.vx * dt, dy = p.vy * dt;
+    if (p.weapon === 'homing' && actors[1 - p.owner].hp > 0) {
+        const target = actors[1 - p.owner];
+        const targetAngle = Math.atan2(target.y - BODY_H / 2 - p.y, target.x - p.x);
+        const currentAngle = Math.atan2(p.vy, p.vx);
+        const delta = Math.atan2(Math.sin(targetAngle - currentAngle), Math.cos(targetAngle - currentAngle));
+        const angle = currentAngle + delta * (1 - Math.exp(-8 * dt));
+        const speed = Math.hypot(p.vx, p.vy);
+        p.vx = Math.cos(angle) * speed;
+        p.vy = Math.sin(angle) * speed;
+    } else if (p.drillRemaining === undefined) {
+        p.vy += GRAVITY * dt;
+    }
+    const travel = Math.hypot(p.vx, p.vy) * dt;
+    const fraction = travel > 0 ? Math.min(1, (p.drillRemaining ?? travel) / travel) : 1;
+    const dx = p.vx * dt * fraction, dy = p.vy * dt * fraction;
     const distance = Math.hypot(dx, dy);
     const steps = Math.max(1, Math.ceil(distance / (CELL / 2)));
     for (let i = 0; i < steps; i++) {
-        const previousX = p.x, previousY = p.y;
         p.x += dx / steps; p.y += dy / steps;
         if (!actorHit(actors[p.owner], p.x, p.y, 7)) p.clearedOwner = true;
         for (const a of actors) {
             if ((a.id !== p.owner || p.clearedOwner) && actorHit(a, p.x, p.y, 5)) return explode(a.id);
         }
+        if (p.drillRemaining !== undefined) {
+            p.drillRemaining = Math.max(0, p.drillRemaining - distance / steps);
+            drill?.(p.x, p.y, DRILL_RADIUS);
+            if (p.drillRemaining < 1e-6) return explode();
+            continue;
+        }
         if (!circleSolid(t, p.x, p.y, 5)) continue;
-        if (p.weapon !== 'ricochet' || p.bounced) return explode();
-        bounceProjectile(p, t);
-        p.x = previousX;
-        p.y = previousY;
+        if (p.weapon !== 'drill') return explode();
+        p.drillRemaining = DRILL_DISTANCE;
+        const speed = Math.hypot(p.vx, p.vy) || 1;
+        p.vx = p.vx / speed * DRILL_SPEED;
+        p.vy = p.vy / speed * DRILL_SPEED;
+        drill?.(p.x, p.y, DRILL_RADIUS);
         break;
     }
     return null;
 }
-function bounceProjectile(p: Projectile, terrain: TerrainQuery) {
-    let normalX = 0, normalY = 0;
-    for (let i = 0; i < 16; i++) {
-        const angle = i * Math.PI / 8;
-        const x = Math.cos(angle), y = Math.sin(angle);
-        if (terrain.solid(p.x + x * 10, p.y + y * 10)) {
-            normalX -= x;
-            normalY -= y;
-        }
-    }
-    if (Math.hypot(normalX, normalY) < .1 || normalX * p.vx + normalY * p.vy >= 0) {
-        normalX = -p.vx;
-        normalY = -p.vy;
-    }
-    const length = Math.hypot(normalX, normalY) || 1;
-    normalX /= length;
-    normalY /= length;
-    const inward = p.vx * normalX + p.vy * normalY;
-    p.vx = (p.vx - 2 * inward * normalX) * .78;
-    p.vy = (p.vy - 2 * inward * normalY) * .78;
-    p.bounced = true;
-}
-
 export function blinkLanding(impact: Explosion, terrain: TerrainQuery, opponent: Actor) {
     // Prefer the closest supported landing with space for the tank and its opponent.
     let best: { x: number; y: number } | null = null;

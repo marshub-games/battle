@@ -93,13 +93,11 @@ export class Control {
         this.stock.enableOutline = true;
         this.stock.outlineColor = new Color(dark);
         this.stock.outlineWidth = 2;
-        if (weapon === 'aegis') {
-            icon.fillColor = new Color(dark);
-            icon.moveTo(-11, 9); icon.lineTo(11, 9); icon.lineTo(8, -3);
-            icon.lineTo(0, -11); icon.lineTo(-8, -3); icon.close(); icon.fill();
-            icon.fillColor = new Color('#70e8ff');
-            icon.moveTo(-8, 6); icon.lineTo(8, 6); icon.lineTo(6, -2);
-            icon.lineTo(0, -8); icon.lineTo(-6, -2); icon.close(); icon.fill();
+        if (weapon === 'heavy') {
+            capsule(dark, -17, -11, 34, 22);
+            capsule('#f59b58', -14, -8, 28, 16);
+            paint(icon, '#fff0c2', -8, -8, 4, 16, 1);
+            paint(icon, '#a84c32', 5, -8, 4, 16, 1);
         } else if (weapon === 'pulse') {
             capsule(dark, -13, -9, 26, 18);
             capsule('#bb8bff', -10, -7, 20, 14);
@@ -107,24 +105,24 @@ export class Control {
             icon.lineWidth = 2;
             icon.moveTo(-8, -1); icon.lineTo(-3, -1); icon.lineTo(0, 4);
             icon.lineTo(3, -4); icon.lineTo(7, -1); icon.stroke();
-        } else if (weapon === 'repair' || weapon === 'blink' || weapon === 'corrode' || weapon === 'ricochet') {
-            const tint = { repair: '#83f5a6', blink: '#72e3ec', corrode: '#c4f36b', ricochet: '#ffadf1' }[weapon];
+        } else if (weapon === 'blink' || weapon === 'corrode' || weapon === 'homing' || weapon === 'drill') {
+            const tint = { blink: '#72e3ec', corrode: '#c4f36b', homing: '#79edc3', drill: '#d6adff' }[weapon];
             capsule(dark, -14, -10, 28, 20);
             capsule(tint, -11, -8, 22, 16);
             icon.strokeColor = new Color(dark);
             icon.lineWidth = 2;
-            if (weapon === 'repair') {
-                icon.moveTo(-5, 0); icon.lineTo(5, 0);
-                icon.moveTo(0, -5); icon.lineTo(0, 5);
-            } else if (weapon === 'blink') {
+            if (weapon === 'blink') {
                 icon.ellipse(0, 0, 6, 4);
                 icon.moveTo(1, 0); icon.lineTo(9, 0);
             } else if (weapon === 'corrode') {
                 icon.moveTo(-5, 3); icon.lineTo(0, -4); icon.lineTo(5, 3);
-                icon.moveTo(-1, 4); icon.lineTo(1, 1);
+            } else if (weapon === 'homing') {
+                icon.circle(0, 0, 5);
+                icon.moveTo(-8, 0); icon.lineTo(8, 0);
+                icon.moveTo(0, -7); icon.lineTo(0, 7);
             } else {
-                icon.moveTo(-7, 3); icon.lineTo(-1, -4); icon.lineTo(7, 4);
-                icon.moveTo(2, 4); icon.lineTo(7, 4); icon.lineTo(7, -1);
+                icon.moveTo(-6, 5); icon.lineTo(6, 5); icon.lineTo(0, -6); icon.close();
+                icon.moveTo(-4, 1); icon.lineTo(4, 1);
             }
             icon.stroke();
         } else if (weapon === 'starfall') {

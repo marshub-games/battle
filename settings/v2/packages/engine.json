@@ -208,7 +208,6 @@
         "flags": {}
       },
       "arcDuel2D": {
-        "name": "Arc Duel 2D",
         "cache": {
           "base": {
             "_value": true
@@ -244,7 +243,7 @@
             "_value": false
           },
           "mask": {
-            "_value": false
+            "_value": true
           },
           "graphics": {
             "_value": true
@@ -395,6 +394,8 @@
             "_value": false
           }
         },
+        "flags": {},
+        "name": "Arc Duel 2D",
         "includeModules": [
           "2d",
           "affine-transform",
@@ -404,13 +405,13 @@
           "gfx-webgl",
           "graphics",
           "intersection-2d",
+          "mask",
           "ui"
         ],
         "noDeprecatedFeatures": {
           "value": false,
           "version": ""
-        },
-        "flags": {}
+        }
       }
     },
     "globalConfigKey": "arcDuel2D"
