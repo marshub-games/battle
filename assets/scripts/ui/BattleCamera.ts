@@ -20,6 +20,7 @@ export class BattleCamera {
     private goalX = 0;
     private goalY = 400;
     private flight = false;
+    private framingZoom: number | null = null;
     private opening: Opening | null = null;
 
     get isOpening() { return this.opening !== null; }
@@ -40,6 +41,7 @@ export class BattleCamera {
     }
     startOpening(playerX: number, playerY: number, opponentY: number) {
         this.flight = false;
+        this.framingZoom = null;
         const midpoint = (playerY + opponentY) / 2;
         this.opening = { elapsed: 0, centerY: midpoint + (ORIGINAL_WORLD_H - midpoint) * .30, playerX, playerY };
         this.applyOpening(this.opening);
@@ -67,15 +69,22 @@ export class BattleCamera {
         this.constrain();
     }
 
-    setFlight(active: boolean) { this.flight = active; }
+    setFlight(active: boolean) { this.flight = active; if (active) this.framingZoom = null; }
+    /** Keep the shooter and interactive objectives visible together in objective modes. */
+    frameBounds(left: number, top: number, right: number, bottom: number) {
+        this.framingZoom = Math.min(this.normalZoom, this.width / (right - left + 340), this.height / (bottom - top + 240));
+        this.target((left + right) / 2, (top + bottom) / 2 - this.height / this.framingZoom * .1, false);
+    }
     pan(dx: number, dy: number) {
         // UI Y points up; world Y points down. Pan at twice the touch distance.
         this.target(this.x - dx * 2 / this.zoom, this.y + dy * 2 / this.zoom, true);
     }
     focusActor(x: number, footY: number, direction: number, instant = false) {
+        this.framingZoom = null;
         this.target(x + this.viewWidth * .16 * direction, footY - this.viewHeight * .14, instant);
     }
     followProjectile(x: number, y: number, instant = false) {
+        this.framingZoom = null;
         this.target(x, y + this.viewHeight * .04, instant);
     }
     private target(x: number, y: number, instant = false) {
@@ -84,7 +93,7 @@ export class BattleCamera {
     }
     step(dt: number, locked = false, tracking = false) {
         if (!dt || locked) return;
-        const goalZoom = this.flight ? this.flightZoom : this.normalZoom;
+        const goalZoom = this.framingZoom ?? (this.flight ? this.flightZoom : this.normalZoom);
         this.zoom += (goalZoom - this.zoom) * (1 - Math.exp(-dt * 8));
         this.constrain();
         const blend = 1 - Math.exp(-dt * (tracking ? 18 : 6));

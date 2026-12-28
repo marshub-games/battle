@@ -1,4 +1,4 @@
-import { BODY_W, DT, ENERGY, MAX_HP } from '../config/balance';
+import { BODY_W, DT, ENERGY } from '../config/balance';
 import { stepActor } from '../combat/CharacterSystem';
 import type { Actor, Shot } from '../core/types';
 import { bodyOverlap, supported, type TerrainGrid, type TerrainQuery } from '../terrain/TerrainGrid';
@@ -45,8 +45,8 @@ export class TacticalPlanner {
     private scores = new Map<PositionPlan, number>();
     private index = 0;
     private coverWeight: number;
-    constructor(actor: Actor, private target: Actor, private terrain: TerrainGrid) {
-        this.coverWeight = actor.hp <= MAX_HP * .7 ? 4 : 2.8;
+    constructor(actor: Actor, private target: Actor, private terrain: TerrainGrid, private roster: Actor[] = [actor, target].sort((a, b) => a.id - b.id)) {
+        this.coverWeight = actor.hp <= actor.maxHp * .7 ? 4 : 2.8;
         const make = (candidate: Actor, direction: 1 | -1, moves: number): PositionPlan => {
             const cover = coverAt(candidate, target, terrain);
             return { actor: candidate, direction, moves, cover, score: -Infinity };
@@ -55,7 +55,7 @@ export class TacticalPlanner {
         const limit = Math.min(Math.floor(actor.energy / ENERGY.moveCost), Math.floor((ENERGY.moveLimit - actor.moved) / ENERGY.moveDistance));
         for (let moves = 1; moves <= limit; moves++) for (const direction of [-1, 1] as const) {
             const ghost = walkCandidate(actor, target, terrain, direction, moves);
-            if (ghost) this.positions.push(make(ghost, direction, moves));
+            if (ghost && !roster.some(other => other.id !== actor.id && other.hp > 0 && Math.abs(other.x - ghost.x) < BODY_W + 8 && Math.abs(other.y - ghost.y) < BODY_W)) this.positions.push(make(ghost, direction, moves));
         }
         this.best = this.positions[0];
         for (const position of this.positions) this.scores.set(position, -Infinity);
@@ -69,7 +69,7 @@ export class TacticalPlanner {
         const start = performance.now();
         do {
             const candidate = this.queue[this.index++];
-            const score = scoreShot(candidate.position.actor, this.target, this.terrain, candidate.shot);
+            const score = scoreShot(candidate.position.actor, this.target, this.terrain, candidate.shot, this.roster);
             const old = this.scores.get(candidate.position)!;
             if (score > old) {
                 candidate.position.score = candidate.position.cover * this.coverWeight - candidate.position.moves * 2 + score;

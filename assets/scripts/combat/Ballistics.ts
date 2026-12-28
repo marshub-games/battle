@@ -1,6 +1,6 @@
 import { BODY_W, BODY_H, CELL, DT, GRAVITY, WORLD_W, WORLD_H, clamp } from '../config/balance';
 import { DRILL_DISTANCE, DRILL_SPEED, DRILL_RADIUS, FLAME_INTERVAL, FLAME_PULSES, GRENADE_FUSE, RICOCHET_BOUNCES, STICKY_FUSE, terrainBlasts, WEAPONS } from '../config/weapons';
-import type { Actor, Projectile, Shot, Explosion } from '../core/types';
+import type { Actor, ActorId, Projectile, Shot, Explosion } from '../core/types';
 import { circleSolid, supported, type TerrainQuery } from '../terrain/TerrainGrid';
 import { stepActor } from './CharacterSystem';
 
@@ -44,11 +44,16 @@ function bounce(p: Projectile, t: TerrainQuery, previousX: number, previousY: nu
     if (p.weapon === 'grenade' && Math.hypot(p.vx, p.vy) < 45) { p.resting = true; p.vx = p.vy = 0; }
 }
 
-export function advanceProjectile(p: Projectile, t: TerrainQuery, actors: Actor[], dt = DT, drill?: (x: number, y: number, radius: number) => void): Explosion | null {
+export interface ProjectileWorld {
+    ignoreActors?: boolean;
+    step(p: Projectile, previousX: number, previousY: number): 'bounce' | 'impact' | undefined;
+}
+export function advanceProjectile(p: Projectile, t: TerrainQuery, actors: Actor[], dt = DT, drill?: (x: number, y: number, radius: number) => void, world?: ProjectileWorld): Explosion | null {
     if (!p.active) return null;
     p.age += dt;
-    const impact = (direct?: 0 | 1): Explosion => ({ x: p.x, y: p.y, weapon: p.weapon, stage: p.stage, direct });
-    const explode = (direct?: 0 | 1): Explosion => { p.active = false; return impact(direct); };
+    const impact = (direct?: ActorId): Explosion => ({ x: p.x, y: p.y, weapon: p.weapon, stage: p.stage, direct,
+        objectHit: p.objectHit, damageScale: (p.damageScale ?? 1) * (p.boardBounce ? 1.3 : 1), craterScale: p.craterScale });
+    const explode = (direct?: ActorId): Explosion => { p.active = false; return impact(direct); };
     if ((p.age > 8 && p.fuse === undefined) || p.x < -150 || p.x > WORLD_W + 150 || p.y > WORLD_H + 50 || p.y < -1800) { p.active = false; return null; }
     if (p.attached) {
         const actor = actors[p.attached.actor];
@@ -80,8 +85,11 @@ export function advanceProjectile(p: Projectile, t: TerrainQuery, actors: Actor[
     for (let i = 0; i < steps; i++) {
         const previousX = p.x, previousY = p.y;
         p.x += dx / steps; p.y += dy / steps;
+        const interaction = world?.step(p, previousX, previousY);
+        if (interaction === 'impact') return explode();
+        if (interaction === 'bounce') return null;
         if (!actorHit(actors[p.owner], p.x, p.y, 7)) p.clearedOwner = true;
-        if (p.stage !== 'flame') for (const a of actors) {
+        if (p.stage !== 'flame' && !world?.ignoreActors) for (const a of actors) {
             if ((a.id !== p.owner || p.clearedOwner) && actorHit(a, p.x, p.y, 5)) {
                 if (p.weapon !== 'sticky') return explode(a.id);
                 p.attached = { actor: a.id, dx: p.x - a.x, dy: p.y - a.y };
@@ -121,6 +129,7 @@ export function impactProjectiles(p: Projectile, e: Explosion): Projectile[] {
     if (p.stage) return [];
     const child = (x: number, y: number, vx: number, vy: number, stage: Projectile['stage']): Projectile => ({
         x, y, vx, vy, stage, age: 0, weapon: p.weapon, owner: p.owner, clearedOwner: true, active: true,
+        damageScale: p.damageScale, craterScale: p.craterScale, boardBounce: p.boardBounce,
     });
     const speed = Math.hypot(p.vx, p.vy) || 1;
     // Scatter from the air side of the contact so fragments do not start inside walls.
@@ -158,16 +167,18 @@ function simulationTerrain(base: TerrainQuery) {
 }
 
 export function simulateShot(actor: Actor, shot: Shot, terrain: TerrainQuery, actors: Actor[],
-    onExplosion?: (e: Explosion, ground: TerrainQuery, simulatedActors: Actor[]) => void) {
+    onExplosion?: (e: Explosion, ground: TerrainQuery, simulatedActors: Actor[]) => void, world?: ProjectileWorld,
+    configure?: (p: Projectile) => void) {
     const ground = simulationTerrain(terrain);
     const ghosts = actors.map(a => ({ ...a, ammo: { ...a.ammo }, motion: a.motion ? { ...a.motion } : null }));
     const projectiles = createProjectiles(ghosts[actor.id], shot);
+    projectiles.forEach(p => configure?.(p));
     const explosions: Explosion[] = [];
     for (let tick = 0; tick < 1200 && projectiles.some(p => p.active); tick++) {
         const spawned: Projectile[] = [];
         for (const p of projectiles) {
             if (!p.active) continue;
-            const explosion = advanceProjectile(p, ground, ghosts, DT, (x, y, r) => ground.carve(x, y, r, true));
+            const explosion = advanceProjectile(p, ground, ghosts, DT, (x, y, r) => ground.carve(x, y, r, true), world);
             if (!explosion) continue;
             spawned.push(...impactProjectiles(p, explosion));
             explosions.push(explosion);

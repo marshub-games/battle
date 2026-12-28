@@ -1,6 +1,7 @@
 import { Color, EventTouch, Graphics, Label, Node, UITransform } from 'cc';
 
-import type { WeaponId } from '../config/weapons';
+import { WEAPONS, type WeaponId } from '../config/weapons';
+import { HUD_COLORS } from './BattleHudTheme';
 
 export const ink = '#173258';
 export const paper = '#fff9ec';
@@ -42,6 +43,7 @@ export class Control {
     private style = '';
     private readonly face: Node;
     private touch: number | null = null;
+    private appearance: 'raised' | 'dock' | 'fire' | 'hud' = 'raised';
 
     constructor(parent: Node, name: string, private width: number, private height: number, x: number, y: number, action: () => void, size = 23) {
         this.node = uiNode(parent, name, width, height, x, y);
@@ -75,6 +77,48 @@ export class Control {
 
     private stock: Label | null = null;
 
+    dockStyle(primary = false) {
+        this.appearance = primary ? 'fire' : 'dock';
+        this.style = '';
+        this.text.horizontalAlign = Label.HorizontalAlign.CENTER;
+        this.text.verticalAlign = Label.VerticalAlign.CENTER;
+        this.text.overflow = Label.Overflow.SHRINK;
+        this.text.node.getComponent(UITransform)!.setContentSize(this.width - 12, this.height - 12);
+        this.show(this.text.string, this.enabled, primary);
+    }
+
+    shieldIcon() {
+        this.text.node.setPosition(0, -20);
+        const g = uiNode(this.face, 'Shield icon', 0, 0, 0, 7).addComponent(Graphics);
+        g.fillColor = new Color('#71e4d0');
+        g.moveTo(0, 15); g.lineTo(14, 10); g.lineTo(12, -4);
+        g.lineTo(0, -14); g.lineTo(-12, -4); g.lineTo(-14, 10); g.close(); g.fill();
+        g.strokeColor = new Color('#173258'); g.lineWidth = 3;
+        g.moveTo(-6, 2); g.lineTo(-1, -3); g.lineTo(7, 6); g.stroke();
+        this.weaponBadge('Ad badge', 'AD', -27, 30, '#ffcf45', '#fff3ab', ink);
+    }
+
+    /** Flat header control with a larger touch target than its visible face. */
+    hudStyle() {
+        this.dockStyle(); this.appearance = 'hud'; this.style = '';
+        this.node.getComponent(UITransform)!.setContentSize(Math.max(72, this.width), Math.max(68, this.height));
+        this.show(this.text.string, this.enabled);
+    }
+
+    private weaponBadge(name: string, value: string, x: number, width: number, fill: string, rim: string, color: string) {
+        const badge = uiNode(this.face, name, width, 20, x, 26);
+        const g = badge.addComponent(Graphics);
+        paint(g, '#101e3d', -width / 2, -12, width, 22, 10);
+        paint(g, rim, -width / 2, -10, width, 20, 10);
+        paint(g, fill, 1 - width / 2, -9, width - 2, 18, 9);
+        const text = label(badge, 'Badge label', value, 13, 0, 0, color, true);
+        text.horizontalAlign = Label.HorizontalAlign.CENTER;
+        text.verticalAlign = Label.VerticalAlign.CENTER;
+        text.overflow = Label.Overflow.SHRINK;
+        text.node.getComponent(UITransform)!.setContentSize(width - 4, 20);
+        return text;
+    }
+
     weaponStock(count: number, affordable: boolean) {
         if (!this.stock) return;
         const value = Number.isFinite(count) ? String(count) : '';
@@ -84,15 +128,21 @@ export class Control {
     }
 
     weaponIcon(weapon: WeaponId) {
-        this.text.node.setPosition(0, -14);
-        const icon = uiNode(this.face, 'Weapon icon', 0, 0, 0, 13).addComponent(Graphics);
+        const adWeapon = !!WEAPONS[weapon].adAmmo;
+        this.text.node.setPosition(0, adWeapon ? -20 : -14);
+        const icon = uiNode(this.face, 'Weapon icon', 0, 0, 0, adWeapon ? 7 : 13).addComponent(Graphics);
         const capsule = (color: string, x: number, y: number, w: number, h: number) =>
             paint(icon, color, x, y, w, h, h / 2);
         const dark = '#132b50';
-        this.stock = label(this.face, 'Remaining ammunition', '', 15, 32, 15, paper, true);
-        this.stock.enableOutline = true;
-        this.stock.outlineColor = new Color(dark);
-        this.stock.outlineWidth = 2;
+        if (adWeapon) {
+            this.weaponBadge('Ad badge', 'AD', -27, 30, '#ffcf45', '#fff3ab', ink);
+            this.stock = this.weaponBadge('Remaining ammunition', '0', 29, 24, dark, '#a8defa', paper);
+        } else {
+            this.stock = label(this.face, 'Remaining ammunition', '', 15, 32, 15, paper, true);
+            this.stock.enableOutline = true;
+            this.stock.outlineColor = new Color(dark);
+            this.stock.outlineWidth = 2;
+        }
         if (weapon === 'grenade') {
             capsule(dark, -12, -11, 24, 24);
             capsule('#91cb71', -9, -8, 18, 18);
@@ -159,6 +209,25 @@ export class Control {
         this.style = style;
         this.shape.clear();
         const { width, height } = this;
+        if (this.appearance === 'hud') {
+            const c = HUD_COLORS;
+            paint(this.shape, selected ? c.player : c.raised, -width / 2, -height / 2, width, height, 10);
+            paint(this.shape, selected ? c.raised : c.surface, 1 - width / 2, 1 - height / 2, width - 2, height - 2, 9);
+            if (selected) paint(this.shape, c.player, 10 - width / 2, -height / 2 + 10, 3, height - 20, 1);
+            this.text.color = new Color(enabled ? selected ? c.player : c.text : c.quiet);
+            return;
+        }
+        if (this.appearance !== 'raised') {
+            const primary = this.appearance === 'fire';
+            const fill = !enabled ? '#1c3046' : primary ? '#ffcf45' : selected ? '#235f69' : '#203e56';
+            const border = !enabled ? '#344b5f' : primary ? '#ffe898' : selected ? '#71e4d0' : '#466b80';
+            paint(this.shape, '#091b2b', -width / 2, -height / 2 - 4, width, height, 14);
+            paint(this.shape, border, -width / 2, -height / 2, width, height, 14);
+            paint(this.shape, fill, 1 - width / 2, 1 - height / 2, width - 2, height - 2, 13);
+            if (selected && !primary) paint(this.shape, '#71e4d0', 12 - width / 2, -height / 2 + 4, width - 24, 3, 1);
+            this.text.color = new Color(!enabled ? '#8298a8' : primary ? ink : paper);
+            return;
+        }
         const main = width >= 300 && selected;
         const rim = enabled ? selected ? '#fff3ab' : '#8fc5ff' : '#495e80';
         const face = enabled ? selected ? gold : '#3466ad' : '#263e61';

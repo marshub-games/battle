@@ -17,9 +17,9 @@ assert.equal(compile.status, 0);
 const require = createRequire(import.meta.url);
 const { MatchState } = require(resolve(output, 'core/MatchState.js'));
 const { DT, CELL, WORLD_W, ENERGY } = require(resolve(output, 'config/balance.js'));
-const { WEAPONS, WEAPON_IDS, blastProfile, terrainBlasts } = require(resolve(output, 'config/weapons.js'));
+const { WEAPONS, WEAPON_IDS, blastProfile, terrainBlasts, weaponEnergy } = require(resolve(output, 'config/weapons.js'));
 const { createProjectiles, advanceProjectile, impactProjectiles, simulateShot } = require(resolve(output, 'combat/Ballistics.js'));
-const { explosionDamage, shieldedDamage } = require(resolve(output, 'combat/DamageSystem.js'));
+const { criticalMultiplier, explosionDamage, shieldedDamage } = require(resolve(output, 'combat/DamageSystem.js'));
 const { AimSolver, scoreShot } = require(resolve(output, 'ai/AimSolver.js'));
 const { MAPS } = require(resolve(output, 'config/maps.js'));
 const near = (a, b, message) => assert.ok(Math.abs(a - b) < 1e-6, `${message}: ${a} != ${b}`);
@@ -49,8 +49,8 @@ const ground = { solid: (x, y) => x >= 0 && x < WORLD_W && y >= 600 };
 const farActors = scene().actors;
 const shot = { weapon: 'shell', angle: 45, power: 40, direction: 1 };
 
-// Explicit regression contracts for the two weapons the user asked to preserve.
-for (const [id, expected] of Object.entries({ shell: [30,60,120,Infinity,0,880], drill: [38,80,100,3,40,820] })) {
+// Preserve ballistics; drill now starts empty and uses ad ammo with no player energy cost.
+for (const [id, expected] of Object.entries({ shell: [30,60,120,Infinity,0,880], drill: [38,80,100,0,0,820] })) {
     assert.deepEqual(['damage','radius','crater','ammo','energy','speed'].map(key => WEAPONS[id][key]), expected);
 }
 const shell = createProjectiles(farActors[0], shot)[0];
@@ -143,13 +143,17 @@ for (const bomb of bombs) {
 // Compare all live explosions and damage with the AI simulator, in both directions.
 for (const weapon of WEAPON_IDS) for (const reverse of [false, true]) {
     const match = scene(reverse);
+    if (WEAPONS[weapon].adAmmo) assert.ok(match.claimAdAmmo(weapon));
     const fireShot = { ...shot, weapon, direction: reverse ? -1 : 1 };
     const beforeData = match.terrain.data.slice();
     const beforeActors = structuredClone(match.actors);
+    const predictionRandom = new match.random.constructor(match.random.seed);
     let predictedActors;
     const predicted = simulateShot(match.actors[0], fireShot, match.terrain, match.actors, (e, t, actors) => {
         for (const a of actors) {
-            const hit = shieldedDamage(explosionDamage(e, a, t), a.shield);
+            const base = explosionDamage(e, a, t);
+            const scale = base > 0 && a.id % 2 === 1 ? criticalMultiplier(predictionRandom) : 1;
+            const hit = shieldedDamage(Math.round(base * scale), a.shield);
             a.shield -= hit.absorbed; a.hp = Math.max(0, a.hp - hit.damage);
         }
         predictedActors = actors;
@@ -191,12 +195,13 @@ for (const weapon of WEAPON_IDS) assert.ok(Number.isFinite(scoreShot(aiMatch.act
 const solver = new AimSolver(aiMatch.actors[1], aiMatch.actors[0], aiMatch.terrain, 'normal');
 for (let i = 0; i < 1000 && !solver.done; i++) solver.work(4);
 assert.ok(solver.done && Number.isFinite(solver.bestScore));
-assert.ok(aiMatch.actors[1].energy >= WEAPONS[solver.best.weapon].energy);
+assert.ok(aiMatch.actors[1].energy >= weaponEnergy(solver.best.weapon, 1));
 console.log(`AI evaluated ${solver.evaluated} candidates in ${solver.cpuMs.toFixed(1)} ms, selected ${solver.best.weapon}.`);
 let mapShots = 0;
 for (const map of MAPS) for (const weapon of WEAPON_IDS) for (const seed of [17, 1729]) {
     const match = new MatchState(map.id, 'normal', seed);
     match.actors[0].energy = 100;
+    if (WEAPONS[weapon].adAmmo) assert.ok(match.claimAdAmmo(weapon));
     assert.ok(match.fire({ weapon, angle: seed === 17 ? 35 : 70, power: 90, direction: 1 }));
     for (let tick = 0; tick < 1800 && (match.phase === 'flight' || match.phase === 'resolve'); tick++) {
         match.tick();

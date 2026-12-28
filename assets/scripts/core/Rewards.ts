@@ -99,7 +99,7 @@ export class Rewards {
         this.checking.set(mission, request);
         return request;
     }
-    watchAd(adUnitId: string): Promise<AdResult> {
+    watchAd(adUnitId: string, reward: 'energy' | 'revive' | 'shield' | 'ammo' = 'energy'): Promise<AdResult> {
         if (this.cancelAd) return Promise.resolve('busy');
         if (!adUnitId.trim()) return Promise.resolve('unconfigured');
         if (!this.capable('createRewardedVideoAd') || this.disposed) return Promise.resolve('unavailable');
@@ -109,6 +109,7 @@ export class Rewards {
             const finish = (result: AdResult) => {
                 if (settled) return;
                 settled = true;
+                clearTimeout(timeout);
                 this.cancelAd = null;
                 try { ad?.offClose?.(close); ad?.offError?.(error); ad?.destroy?.(); } catch { /* Some runtimes manage instance cleanup. */ }
                 resolve(result);
@@ -116,9 +117,11 @@ export class Rewards {
             const close: Close = result => {
                 if (settled) return;
                 if (result?.isEnded !== true) { finish('incomplete'); return; }
+                if (reward !== 'energy') { finish('rewarded'); return; }
                 finish(this.save({ ...this.saved, packs: this.packs + 1 }) ? 'rewarded' : 'storage-error');
             };
             const error: Failure = () => finish('failed');
+            const timeout = setTimeout(() => finish('failed'), 60000);
             this.cancelAd = () => finish('failed');
             try {
                 ad = this.host!.createRewardedVideoAd!({ adUnitId });

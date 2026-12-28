@@ -146,6 +146,18 @@ export class TerrainGrid implements TerrainQuery {
         }
         return changed;
     }
+    /** Mode geometry shares the terrain collision grid and dirty upload. */
+    fillRect(x: number, y: number, width: number, height: number, material: TerrainMaterial = TerrainMaterial.Brick) {
+        const left = Math.max(0, Math.floor(x / CELL)), right = Math.min(this.cols, Math.ceil((x + width) / CELL));
+        const top = Math.max(0, Math.floor(y / CELL)), bottom = Math.min(this.rows, Math.ceil((y + height) / CELL));
+        for (let row = top; row < bottom; row++) this.data.fill(material, row * this.cols + left, row * this.cols + right);
+        this.version++; this.dirty = { x: 0, y: 0, w: WORLD_W, h: WORLD_H };
+    }
+    arena(surface = 680) {
+        this.data.fill(0); this.data.fill(TerrainMaterial.Soil, surface / CELL * this.cols);
+        this.originalSurface.fill(surface);
+        this.version++; this.dirty = { x: 0, y: 0, w: WORLD_W, h: WORLD_H };
+    }
     spawnY(x: number) {
         for (let y = BODY_H; y < WORLD_H; y += CELL) if (supported(this, x, y) && !bodyOverlap(this, x, y)) return y;
         throw new Error('地图缺少有效出生点');

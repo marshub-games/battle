@@ -1,5 +1,6 @@
 import { BODY_W, BODY_H, CELL, ENERGY, clamp } from '../config/balance';
 import { blastProfile } from '../config/weapons';
+import { SeededRandom } from '../core/SeededRandom';
 import type { Actor, Explosion } from '../core/types';
 import type { TerrainQuery } from '../terrain/TerrainGrid';
 
@@ -7,6 +8,10 @@ export function shieldedDamage(amount: number, shield: number) {
     // Round absorption down so every positive blast still damages health.
     const absorbed = Math.min(shield, Math.floor(amount * ENERGY.shieldReduction));
     return { damage: amount - absorbed, absorbed };
+}
+
+export function criticalMultiplier(random: SeededRandom) {
+    return random.next() < 0.44 ? random.between(1.5, 2) : 1;
 }
 
 export function explosionDamage(e: Explosion, actor: Actor, terrain: TerrainQuery) {

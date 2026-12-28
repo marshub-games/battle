@@ -41,9 +41,38 @@ export class WorldGraphics {
         this.g.close();
         this.paint();
     }
+    fillOutline(points: readonly number[], x: number, y: number, dx: number, dy: number) {
+        for (let i = 0; i < points.length; i += 2) {
+            const forward = points[i], side = points[i + 1];
+            const px = x + dx * forward - dy * side;
+            const py = -(y + dy * forward + dx * side);
+            if (i === 0) this.g.moveTo(px, py);
+            else this.g.lineTo(px, py);
+        }
+        this.g.close();
+        this.paint();
+    }
     lineBetween(x: number, y: number, x2: number, y2: number) {
         this.g.moveTo(x, -y);
         this.g.lineTo(x2, -y2);
+        this.outline();
+    }
+    dashedPath(points: readonly { x: number; y: number }[], dash: number, gap: number) {
+        if (points.length < 2 || dash <= 0 || gap <= 0) return;
+        let drawing = true, remaining = dash;
+        for (let i = 1; i < points.length; i++) {
+            const from = points[i - 1], to = points[i];
+            const dx = to.x - from.x, dy = to.y - from.y, length = Math.hypot(dx, dy);
+            for (let offset = 0; offset < length;) {
+                const step = Math.min(remaining, length - offset);
+                if (drawing) {
+                    this.g.moveTo(from.x + dx * offset / length, -from.y - dy * offset / length);
+                    this.g.lineTo(from.x + dx * (offset + step) / length, -from.y - dy * (offset + step) / length);
+                }
+                offset += step; remaining -= step;
+                if (remaining < .0001) { drawing = !drawing; remaining = drawing ? dash : gap; }
+            }
+        }
         this.outline();
     }
     private paint() {

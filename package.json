@@ -5,6 +5,12 @@
     "version": "3.8.8"
   },
   "scripts": {
+    "test:variations": "node tools/check-variations.mjs",
+    "test:modes": "node tools/check-modes.mjs",
+    "test:trajectories": "node tools/check-trajectories.mjs",
+    "test:ai": "node tools/check-ai.mjs",
+    "test:hud": "node tools/check-hud.mjs",
+    "test:revive": "node tools/check-revive.mjs",
     "test:weapons": "node tools/check-weapons.mjs",
     "test:maps": "node tools/check-maps.mjs",
     "build:web": "node tools/build.mjs web-mobile",
