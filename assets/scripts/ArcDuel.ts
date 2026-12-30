@@ -1,7 +1,7 @@
 import { _decorator, Color, Component, EventTouch, game, Game, Graphics, input, Input, KeyCode, Label, Mask, Node, resources, ResolutionPolicy, ScrollView, Sprite, SpriteFrame, sys, Texture2D, UITransform, view } from 'cc';
 import { MatchState } from './core/MatchState';
 import { Simulation } from './core/Simulation';
-import { Rewards, type Mission, type MissionResult } from './core/Rewards';
+import { Rewards } from './core/Rewards';
 import { REWARDED_AD_UNIT_ID, REVIVE_AD_UNIT_ID, SHIELD_AD_UNIT_ID, WEAPON_AD_UNIT_ID } from './config/platform';
 import type { Difficulty, EnergyAction, Shot } from './core/types';
 import { ENERGY, JUMP } from './config/balance';
@@ -12,16 +12,16 @@ import { WEAPONS, WEAPON_IDS, type WeaponId } from './config/weapons';
 import { AimScales } from './ui/AimScales';
 import { Battlefield } from './ui/Battlefield';
 import { BattleStatusHud, battleHudHeight } from './ui/BattleStatusHud';
-import { HUD_LAYOUT, HUD_COLORS } from './ui/BattleHudTheme';
+import { HUD_LAYOUT, HUD_COLORS, hudTop, type HudWindow } from './ui/BattleHudTheme';
 import { BattleAudio, readPreference, savePreference } from './ui/BattleAudio';
 import { Control, gold, ink, label, mint, paint, paper, uiNode } from './ui/Widgets';
 
 const { ccclass } = _decorator;
 declare const TTMinis: {
     game?: {
-        getMenuButtonBoundingClientRect?(): { bottom: number };
-        getWindowInfo?(): { pixelRatio: number };
-        getSystemInfoSync?(): { pixelRatio: number };
+        getMenuButtonBoundingClientRect?(): { bottom: number; right?: number };
+        getWindowInfo?(): HudWindow;
+        getSystemInfoSync?(): HudWindow;
     };
 } | undefined;
 
@@ -36,7 +36,7 @@ const WEAPON_BAR_IDS: readonly WeaponId[] = [
     'shell', 'grenade', 'cluster', 'scatter', 'sticky', 'ricochet', 'airstrike', 'napalm', 'drill',
 ];
 
-type Screen = 'home' | 'settings' | 'help' | 'briefing' | 'battle' | 'pause' | 'result' | 'reward' | 'revive' | 'ammoWait';
+type Screen = 'home' | 'settings' | 'help' | 'briefing' | 'battle' | 'pause' | 'result' | 'revive' | 'ammoWait';
 
 @ccclass('ArcDuel')
 export class ArcDuel extends Component {
@@ -80,9 +80,6 @@ export class ArcDuel extends Component {
     private lastHud = '';
     private initialized = false;
     private rewards!: Rewards;
-    private rewardMission: Mission = 'shortcut';
-    private missionBusy = false;
-    private missionHint = '';
     private energyPack!: Control;
     private packHint!: Label;
     private adBusy = false;
@@ -100,7 +97,7 @@ export class ArcDuel extends Component {
         this.lowQuality = readPreference('quality', 'standard') === 'low';
         this.rewards = new Rewards(sys.localStorage, undefined, () => {
             this.lastHud = '';
-            if (this.initialized && (this.screen === 'home' || this.screen === 'reward')) this.drawScreen();
+            if (this.initialized && this.screen === 'home') this.drawScreen();
         });
         this.audio = new BattleAudio(this.node);
         this.battle = uiNode(this.node, 'Battle');
@@ -152,7 +149,7 @@ export class ArcDuel extends Component {
         }
         if (this.screen === 'ammoWait' && !this.hidden) {
             this.ammoWaitSeconds = Math.max(0, this.ammoWaitSeconds - dt);
-            this.ammoCountdown.string = Math.ceil(this.ammoWaitSeconds) + ' 秒';
+            this.ammoCountdown.string = Math.ceil(this.ammoWaitSeconds) + 's';
             if (this.ammoWaitSeconds === 0) this.finishAmmoWait();
             return;
         }
@@ -173,7 +170,7 @@ export class ArcDuel extends Component {
                     break;
                 case 'weapon-effect':
                     if (event.kind !== 'bounce') this.battlefield.flash(event.x, event.y, 60, WEAPONS[event.weapon].color,
-                        { stick: '黏附 · 即将引爆', cluster: '集束散开', ignite: '燃烧区域', airstrike: '空袭锁定' }[event.kind]);
+                        { stick: 'Sticky armed', cluster: 'Cluster split', ignite: 'Fire zone', airstrike: 'Target locked' }[event.kind]);
                     this.audio.play(event.kind === 'bounce' || event.kind === 'cluster' ? 'bounce' : 'fire', WEAPONS[event.weapon].sound);
                     break;
                 case 'damage':
@@ -274,6 +271,7 @@ export class ArcDuel extends Component {
 
     private readonly onHide = () => {
         this.hidden = true;
+        this.rewards.cancelCheck();
         this.cancelCameraDrag();
         this.aimScales.cancel();
         this.pause();
@@ -353,10 +351,10 @@ export class ArcDuel extends Component {
 
     private createHud() {
         this.battleStatus = new BattleStatusHud(this.topHud);
-        const pause = this.button(this.topHud, '暂停', 56, 40, 218, -22, () => this.pause(), false, 18);
+        const pause = this.button(this.topHud, 'Pause', 56, 40, 218, -22, () => this.pause(), false, 18);
         pause.hudStyle();
         for (let index = 0; index < 3; index++) {
-            const control = this.button(this.topHud, ['后侧掩体', '前侧掩体', '远端掩体'][index], 148, 48, -160 + index * 160, HUD_LAYOUT.controlsY, () => {
+            const control = this.button(this.topHud, ['Rear cover', 'Front cover', 'Far cover'][index], 148, 48, -160 + index * 160, HUD_LAYOUT.controlsY, () => {
                 if (this.screen !== 'battle' || this.battlefield.isOpening) return;
                 if (this.match.variation.placeCover(index)) { this.lastHud = ''; this.refreshHud(); }
             }, false, 20);
@@ -373,8 +371,8 @@ export class ArcDuel extends Component {
         paint(panel, '#466b80', -258, 234, 516, 2, 1);
         paint(panel, '#71e4d0', -28, 234, 56, 3, 1);
         paint(panel, '#102b40', -252, 78, 504, 94, 16);
-        label(this.bottomHud, 'Loadout title', '弹药 / 补给', 15, -195, 216, '#71e4d0', true);
-        label(this.bottomHud, 'Weapon scroll hint', '左右滑动选择 ›', 13, 188, 216, '#9cb5c5');
+        label(this.bottomHud, 'Loadout title', 'Loadout', 15, -195, 216, '#71e4d0', true);
+        label(this.bottomHud, 'Weapon scroll hint', 'Swipe to select ›', 13, 188, 216, '#9cb5c5');
         this.weaponDetail = label(this.bottomHud, 'Selected ammunition', '', 16, 0, 190, mint, true);
         this.weaponDetail.overflow = Label.Overflow.SHRINK;
         this.weaponDetail.node.getComponent(UITransform)!.setContentSize(496, 28);
@@ -413,28 +411,28 @@ export class ArcDuel extends Component {
             this.weapons.set(weapon, button);
         }
         const shieldX = -contentWidth / 2 + WEAPON_BUTTON_WIDTH / 2 + WEAPON_BAR_IDS.length * WEAPON_SPACING;
-        const shield = this.button(content, '护盾', WEAPON_BUTTON_WIDTH, 70, shieldX, 0, () => { void this.watchShieldAd(); }, false, 20);
+        const shield = this.button(content, 'Shield', WEAPON_BUTTON_WIDTH, 70, shieldX, 0, () => { void this.watchShieldAd(); }, false, 20);
         shield.dockStyle(); shield.shieldIcon();
         this.actions.set('shield', shield);
         this.weaponScroll.scrollToLeft();
         this.updateWeaponScrollHints();
-        this.direction = this.button(this.bottomHud, '朝右 ›', 68, 64, -218, 36, () => {
+        this.direction = this.button(this.bottomHud, 'Right ›', 68, 64, -218, 36, () => {
             if (!this.canAim || this.aimScales.dragging) return;
             this.aim.direction = this.aim.direction === 1 ? -1 : 1;
             this.refreshHud();
         }, false, 17);
         this.direction.dockStyle();
-        const jump = this.button(this.bottomHud, '跳跃\n15 能量', 68, 64, -142, 36, () => {
+        const jump = this.button(this.bottomHud, 'Jump\n15 energy', 68, 64, -142, 36, () => {
             if (!this.canAim || this.aimScales.dragging) return;
             if (this.jumping || this.match.canUse('jump')) this.jumping = !this.jumping;
             this.refreshHud();
         }, false, 16);
         jump.dockStyle(); this.actions.set('jump', jump);
-        this.energyPack = this.button(this.bottomHud, '能量补给', 104, 64, -48, 36, () => { void this.useEnergyPack(); }, false, 17);
+        this.energyPack = this.button(this.bottomHud, 'Energy', 104, 64, -48, 36, () => { void this.useEnergyPack(); }, false, 17);
         this.energyPack.dockStyle();
         this.energyPack.text.node.setPosition(0, 10);
         this.packHint = label(this.energyPack.node, 'Energy pack stock', '', 12, 0, -14, '#ffe39b', true);
-        this.fire = this.button(this.bottomHud, '发射', 240, 64, 132, 36, () => this.confirm(), true, 24);
+        this.fire = this.button(this.bottomHud, 'Fire', 240, 64, 132, 36, () => this.confirm(), true, 24);
         this.fire.dockStyle(true);
     }
 
@@ -481,26 +479,26 @@ export class ArcDuel extends Component {
         this.lastHud = signature;
         this.buildButtons.forEach((control, i) => {
             control.node.active = match.phase === 'build';
-            control.show(match.variation.built.has(i) ? '已部署' : ['后侧掩体', '前侧掩体', '远端掩体'][i],
+            control.show(match.variation.built.has(i) ? 'Placed' : ['Rear cover', 'Front cover', 'Far cover'][i],
                 this.screen === 'battle' && !this.battlefield.isOpening && !match.variation.built.has(i));
         });
         const motion = match.activeActor.motion;
-        let status = this.adBusy ? '广告播放中' : this.battlefield.isOpening ? '战场预览'
-            : motion ? (match.active ? '机器人' : '') + (motion.kind === 'jump' ? '跳跃中' : '移动中')
-            : match.phase === 'build' ? '部署掩体 ' + match.variation.built.size + '/2' : match.phase === 'aim' ? this.jumping ? '跳跃瞄准' : '我方行动'
-            : match.phase === 'ai' ? '敌方瞄准'
-            : match.phase === 'flight' ? '炮弹飞行' : match.phase === 'resolve' ? '爆炸结算' : '对局结束';
-        if (!this.adBusy && !this.battlefield.isOpening && (match.phase === 'aim' || match.phase === 'ai') && match.rules.shots > 1) status += ' · ' + match.shotsRemaining + ' 发';
+        let status = this.adBusy ? 'Ad playing' : this.battlefield.isOpening ? 'Preview'
+            : motion ? (match.active ? 'Bot: ' : '') + (motion.kind === 'jump' ? 'Jumping' : 'Moving')
+            : match.phase === 'build' ? 'Cover ' + match.variation.built.size + '/2' : match.phase === 'aim' ? this.jumping ? 'Aim jump' : 'Your turn'
+            : match.phase === 'ai' ? 'Bot aiming'
+            : match.phase === 'flight' ? 'In flight' : match.phase === 'resolve' ? 'Impact' : 'Game over';
+        if (!this.adBusy && !this.battlefield.isOpening && (match.phase === 'aim' || match.phase === 'ai') && match.rules.shots > 1) status += ' · ' + match.shotsRemaining + ' left';
         this.battleStatus.update(match, status, '', this.battlefield.isOpening, this.lowQuality);
         for (const [id, control] of this.vehicleButtons) {
             const actor = match.actors[id];
             control.node.active = match.team(0).length > 1;
-            if (actor) control.show((id / 2 + 1) + '号 ' + VEHICLES[actor.vehicle].short + ' · ' + (actor.hp <= 0 ? '已击毁' : !match.variation.canShoot(actor) ? '已发射' : actor.hp),
+            if (actor) control.show((id / 2 + 1) + ' ' + VEHICLES[actor.vehicle].short + ' · ' + (actor.hp <= 0 ? 'Destroyed' : !match.variation.canShoot(actor) ? 'Fired' : actor.hp),
                 ready && actor.hp > 0 && match.variation.canShoot(actor), player.id === id);
         }
         const selected = WEAPONS[this.shot.weapon];
-        this.weaponDetail.string = this.jumping ? '拖动刻度瞄准，点击确认跳跃'
-            : selected.name + (selected.adAmmo ? (WEAPON_AD_UNIT_ID ? ' · 广告 +1 次' : ' · 等待 60 秒 +1 次') + ' · 不耗能' : '') + ' · ' + selected.description;
+        this.weaponDetail.string = this.jumping ? 'Aim with the scales, then tap Jump.'
+            : selected.name + (selected.adAmmo ? (WEAPON_AD_UNIT_ID ? ' · Ad: +1' : ' · 60s: +1') + ' · Free shot' : '') + ' · ' + selected.description;
         for (const weapon of WEAPON_IDS) {
             const info = WEAPONS[weapon];
             const count = player.ammo[weapon];
@@ -508,20 +506,20 @@ export class ArcDuel extends Component {
             button.show(info.short + (info.adAmmo ? '' : info.energy ? ' ' + info.energy : ' ∞'), ready, weapon === this.shot.weapon && !this.jumping);
             button.weaponStock(count, player.energy >= info.energy);
         }
-        this.direction.show(this.aim.direction === 1 ? '朝右 ›' : '‹ 朝左', ready);
-        this.actions.get('shield')!.show('护盾', ready && match.canClaimAdShield, player.shield > 0);
-        this.actions.get('jump')!.show(this.jumping ? '取消\n跳跃' : '跳跃\n15 能量', ready && (this.jumping || match.canUse('jump')), this.jumping);
-        this.energyPack.show('能量补给', ready && match.canRefillEnergy);
-        this.packHint.string = this.adBusy ? '广告加载中'
-            : this.rewards.packs > 0 ? '补满能量 ×' + this.rewards.packs : '看广告补满';
+        this.direction.show(this.aim.direction === 1 ? 'Right ›' : '‹ Left', ready);
+        this.actions.get('shield')!.show('Shield', ready && match.canClaimAdShield, player.shield > 0);
+        this.actions.get('jump')!.show(this.jumping ? 'Cancel\njump' : 'Jump\n15 energy', ready && (this.jumping || match.canUse('jump')), this.jumping);
+        this.energyPack.show('Energy', ready && match.canRefillEnergy);
+        this.packHint.string = this.adBusy ? 'Loading ad'
+            : this.rewards.packs > 0 ? 'Refill ×' + this.rewards.packs : 'Watch ad';
         const shortfall = selected.energy - player.energy;
         const needsAdAmmo = !!selected.adAmmo && player.ammo[this.shot.weapon] === 0;
-        const fireText = needsAdAmmo ? (WEAPON_AD_UNIT_ID ? '看广告' : '等待 60 秒') + ' · ' + selected.short + ' +' + selected.adAmmo + ' 次'
-            : player.ammo[this.shot.weapon] === 0 ? '弹药已用完'
-            : shortfall > 0 ? '还缺 ' + shortfall + ' 能量'
-            : selected.energy ? '发射 · ' + selected.energy + ' 能量'
-            : selected.adAmmo ? '发射 · 剩余 ' + player.ammo[this.shot.weapon] + ' 次' : '发射';
-        this.fire.show(this.jumping ? '确认跳跃' : fireText,
+        const fireText = needsAdAmmo ? (WEAPON_AD_UNIT_ID ? 'Watch ad' : 'Wait 60s') + ' · ' + selected.short + ' +' + selected.adAmmo
+            : player.ammo[this.shot.weapon] === 0 ? 'Out of ammo'
+            : shortfall > 0 ? 'Need ' + shortfall + ' energy'
+            : selected.energy ? 'Fire · ' + selected.energy + ' energy'
+            : selected.adAmmo ? 'Fire · Ammo: ' + player.ammo[this.shot.weapon] : 'Fire';
+        this.fire.show(this.jumping ? 'Jump' : fireText,
             ready && (this.jumping ? match.canUse('jump') : match.canFire(this.shot.weapon) || match.canClaimAdAmmo(this.shot.weapon)), true);
     }
 
@@ -529,16 +527,17 @@ export class ArcDuel extends Component {
         this.cancelCameraDrag();
         const size = view.getVisibleSize();
         const safe = sys.getSafeAreaRect(false);
-        let capsuleInset = 0;
-        try {
-            const host = typeof TTMinis !== 'undefined' ? TTMinis?.game : undefined;
-            const bounds = host?.getMenuButtonBoundingClientRect?.();
-            const pixelRatio = (host?.getWindowInfo?.() ?? host?.getSystemInfoSync?.())?.pixelRatio ?? 1;
-            if (bounds && Number.isFinite(bounds.bottom)) capsuleInset = bounds.bottom * pixelRatio / view.getScaleY();
-        } catch { /* Earlier TikTok runtimes use the device safe area. */ }
+        const host = typeof TTMinis !== 'undefined' ? TTMinis?.game : undefined;
+        let info: HudWindow | undefined;
+        let bounds: { bottom: number; right?: number } | undefined;
+        try { info = host?.getWindowInfo?.(); } catch { /* Try legacy window metrics below. */ }
+        if (!info?.windowHeight) {
+            try { info = host?.getSystemInfoSync?.(); } catch { /* Use Cocos safe area. */ }
+        }
+        try { bounds = host?.getMenuButtonBoundingClientRect?.(); } catch { /* No capsule. */ }
         this.width = size.width;
         this.height = size.height;
-        this.top = Math.min(size.height / 2 - capsuleInset, safe.y + safe.height - size.height / 2) - 12;
+        this.top = hudTop(size.height, size.height - safe.y - safe.height, info, bounds);
         this.bottom = Math.max(-size.height / 2, safe.y - size.height / 2) + 15;
         // The platform safe area can be unavailable during an initial resize.
         if (this.top - this.bottom < 550) {
@@ -585,161 +584,127 @@ export class ArcDuel extends Component {
             paint(foreground, '#172e53', -216, titleY - 70, 432, 132, 27);
             paint(foreground, '#8fc9f6', -216, titleY - 64, 432, 132, 27);
             paint(foreground, '#203d65', -213, titleY - 61, 426, 126, 24);
-            const title = label(this.modal, 'Title', '弧线行动', 65, 0, titleY + 15, '#fff4d2', true);
+            const title = label(this.modal, 'Title', 'ARC DUEL', 65, 0, titleY, '#fff4d2', true);
             title.enableOutline = true;
             title.outlineColor = new Color('#132b50');
             title.outlineWidth = 3;
-            label(this.modal, 'English title', 'ARC DUEL', 22, 0, titleY - 43, mint, true);
-            label(this.modal, 'Mode rotation', '15 种玩法轮换 · 每局全新战场', 18, 0, titleY - 92, '#fff4d2', true);
+            label(this.modal, 'Mode rotation', '15 modes · A new battlefield every match', 18, 0, titleY - 92, '#fff4d2', true);
             const rewardY = this.bottom + 295;
-            const missions: Mission[] = ['shortcut', 'sidebar'];
-            for (const [index, mission] of missions.entries()) {
-                // Browser preview shows the guide; unsupported native capabilities stay hidden.
-                if (this.rewards.native && !this.rewards.supports(mission)) continue;
-                const claimed = this.rewards.claimed(mission);
-                const name = mission === 'shortcut' ? '添加首页奖励' : '返回侧边栏奖励';
-                const button = this.button(this.modal, name, 216, 83, -115 + 230 * index, rewardY, () => {
-                    this.rewardMission = mission;
-                    this.missionHint = '';
-                    this.show('reward');
-                }, false, 21);
-                button.text.node.setPosition(0, 13);
-                button.show(name, !claimed);
-                label(button.node, 'Mission reward', claimed ? '已领取' : '能量大礼包 ×1', 17, 0, -17, claimed ? mint : '#ffe39b', true);
-                if (!claimed) {
-                    const dot = uiNode(button.node, 'Unclaimed reward').addComponent(Graphics);
-                    dot.fillColor = new Color('#ff786c');
-                    dot.circle(92, 30, 6); dot.fill();
-                }
-            }
             paint(foreground, '#172e53ed', -143, rewardY - 78, 286, 31, 14);
-            label(this.modal, 'Energy pack inventory', '能量大礼包库存  ' + this.rewards.packs, 17, 0, rewardY - 62, mint);
+            label(this.modal, 'Energy pack inventory', 'Energy packs: ' + this.rewards.packs, 17, 0, rewardY - 62, mint);
             const menu = this.bottom + 137;
             paint(foreground, '#203d65', -270, -this.height / 2 - 3, 540, menu + this.height / 2 + 91, 25);
-            this.button(this.modal, '开始游戏', 446, 84, 0, menu + 20, () => this.startMatch(), true, 32);
-            this.button(this.modal, '设置', 446, 72, 0, menu - 82, () => this.show('settings'), false, 25);
+            this.button(this.modal, 'Play', 446, 84, 0, menu + 20, () => this.startMatch(), true, 32);
+            this.button(this.modal, 'Settings', 446, 72, 0, menu - 82, () => this.show('settings'), false, 25);
             return;
         }
         paint(g, this.battle.active ? '#10213ac9' : '#203d65', -this.width / 2, -this.height / 2, this.width, this.height);
-        const panelHeight = this.screen === 'settings' ? 530 : this.screen === 'help' ? 600 : this.screen === 'pause' ? 560 : this.screen === 'reward' ? 590 : this.screen === 'revive' ? 500 : 424;
+        const panelHeight = this.screen === 'settings' ? 530 : this.screen === 'help' ? 600 : this.screen === 'pause' ? 560 : this.screen === 'revive' ? 500 : 424;
         paint(g, '#101e3d', -246, -panelHeight / 2 - 8, 492, panelHeight + 8, 29);
         paint(g, '#8bc5f5', -246, -panelHeight / 2, 492, panelHeight, 27);
         paint(g, '#26466f', -243, 3 - panelHeight / 2, 486, panelHeight - 6, 24);
         const heading = (value: string) => label(this.modal, 'Heading', value, 42, 0, panelHeight / 2 - 68, paper, true);
         if (this.screen === 'ammoWait') {
-            heading('领取武器弹药');
+            heading('Get Ammo');
             const weapon = WEAPONS[this.shot.weapon];
-            label(this.modal, 'Ammo reward', weapon.name + ' · 倒计时结束后获得 ' + weapon.adAmmo + ' 次', 22, 0, 61, paper);
-            this.ammoCountdown = label(this.modal, 'Countdown', Math.ceil(this.ammoWaitSeconds) + ' 秒', 48, 0, -12, mint, true);
-            this.button(this.modal, '取消领取', 320, 64, 0, -125, () => this.finishAmmoWait());
+            label(this.modal, 'Ammo reward', weapon.name + ' +' + weapon.adAmmo + ' when ready', 22, 0, 61, paper);
+            this.ammoCountdown = label(this.modal, 'Countdown', Math.ceil(this.ammoWaitSeconds) + 's', 48, 0, -12, mint, true);
+            this.button(this.modal, 'Cancel', 320, 64, 0, -125, () => this.finishAmmoWait());
             return;
         }
-        if (this.screen === 'reward') {
-            const mission = this.rewardMission;
-            const shortcut = mission === 'shortcut';
-            const claimed = this.rewards.claimed(mission);
-            heading(shortcut ? '添加首页奖励' : '返回侧边栏奖励');
-            label(this.modal, 'Reward gift', '完成引导 · 领取能量大礼包 ×1', 24, 0, 161, '#ffe39b', true);
-            const steps = shortcut ? ['1. 点击下方按钮，将游戏添加到手机首页。', '2. 按平台提示完成，并从首页打开游戏。', '3. 返回这里确认奖励，每项仅可领取一次。']
-                : ['1. 点击下方按钮，查看侧边栏入口。', '2. 从 TikTok 个人页侧边栏重新进入游戏。', '3. 返回这里确认奖励，每项仅可领取一次。'];
-            steps.forEach((step, index) => label(this.modal, 'Reward step ' + index, step, 19, 0, 102 - index * 39, paper));
-            label(this.modal, 'Mission feedback', claimed ? '奖励已入库，可在战斗中补满能量'
-                : this.missionHint || (this.rewards.supports(mission) ? '完成后会自动检查，也可点击「确认领取」'
-                    : '请在支持此功能的 TikTok 客户端内操作'), 18, 0, -44, mint);
-            const begin = this.button(this.modal, shortcut ? '前往添加首页' : '前往侧边栏', 408, 60, 0, -102,
-                () => { void this.beginMission(); }, true, 23);
-            begin.show(shortcut ? '前往添加首页' : '前往侧边栏', !claimed && !this.missionBusy && this.rewards.supports(mission), true);
-            const claim = this.button(this.modal, '确认领取', 408, 56, 0, -173,
-                () => { void this.claimMission(); }, false, 22);
-            claim.show(claimed ? '已领取' : this.missionBusy ? '正在确认…' : '确认领取', !claimed && !this.missionBusy && this.rewards.supports(mission));
-            this.button(this.modal, '返回首页', 408, 55, 0, -242, () => this.home(), false, 22);
-        } else if (this.screen === 'settings') {
-            heading('设置');
-            label(this.modal, 'Random match hint', '地图与玩法随机轮换，每局都有新变化', 19, 0, 143, mint);
-            label(this.modal, 'Difficulty label', '机器人难度', 21, -153, 47, mint, true);
+        if (this.screen === 'settings') {
+            heading('Settings');
+            label(this.modal, 'Random match hint', 'Maps and modes change each match.', 19, 0, 143, mint);
+            label(this.modal, 'Difficulty label', 'Bot difficulty', 21, -153, 47, mint, true);
             for (const [index, level] of (['easy', 'normal'] as const).entries()) {
-                this.button(this.modal, level === 'easy' ? '简单' : '普通', 204, 62, -109 + 218 * index, 3, () => {
+                this.button(this.modal, level === 'easy' ? 'Easy' : 'Normal', 204, 62, -109 + 218 * index, 3, () => {
                     this.difficulty = level;
                     savePreference('difficulty', level);
                     this.drawScreen();
                 }, this.difficulty === level);
             }
-            this.button(this.modal, this.audio.enabled ? '声音开' : '声音关', 204, 63, -109, -77, () => {
+            this.button(this.modal, this.audio.enabled ? 'Sound on' : 'Sound off', 204, 63, -109, -77, () => {
                 this.audio.toggle();
                 this.drawScreen();
             });
-            this.button(this.modal, this.lowQuality ? '省电画质' : '标准画质', 204, 63, 109, -77, () => {
+            this.button(this.modal, this.lowQuality ? 'Power saver' : 'Standard', 204, 63, 109, -77, () => {
                 this.lowQuality = !this.lowQuality;
                 savePreference('quality', this.lowQuality ? 'low' : 'standard');
                 this.drawScreen();
             });
-            this.button(this.modal, '玩法说明', 422, 58, 0, -145, () => this.show('help'));
-            this.button(this.modal, '返回首页', 422, 67, 0, -205, () => this.home(), true);
+            this.button(this.modal, 'How to Play', 422, 58, 0, -145, () => this.show('help'));
+            this.button(this.modal, 'Home', 422, 67, 0, -205, () => this.home(), true);
         } else if (this.screen === 'help') {
-            heading('玩法说明');
+            heading('How to Play');
             const lines = [
-                '拖动战场空白处查看，松手回到我方。',
-                '拖动左侧刻度，单独调整角度。',
-                '拖动下方刻度，单独调整力度。',
-                WEAPON_AD_UNIT_ID ? '空袭、燃烧、钻地：看广告获次数。' : '空袭、燃烧、钻地：等待 60 秒获 1 次。',
-                '双车：任选一台先发，每车每回合一发。',
-                '护盾看广告获得，每车每回合一次。',
-                '极速：180 生命、两发，每回合 +45 能量。',
-                '每局轮换玩法、地图与载具外观。',
-                '爆炸破坏地形，高处掉落会受伤。',
+                'Drag to pan. Release to return to your tank.',
+                'Use the left scale to adjust the angle.',
+                'Use the bottom scale to adjust power.',
+                WEAPON_AD_UNIT_ID ? 'Watch ads for Airstrike, Napalm or Drill ammo.' : 'Wait 60s for an Airstrike, Napalm or Drill shot.',
+                'Teams: pick either tank first. Each fires once.',
+                'Watch an ad for a shield once per tank per turn.',
+                'Blitz: 180 HP, 2 shots and +45 energy per turn.',
+                'Modes, maps and vehicle skins rotate.',
+                'Blasts break terrain. Long falls deal damage.',
             ];
-            lines.forEach((line, index) => label(this.modal, 'Rule ' + (index + 1), line, 23, 0, 166 - index * 39));
-            this.button(this.modal, '返回设置', 422, 67, 0, -225, () => this.show('settings'), true);
+            lines.forEach((line, index) => {
+                const text = label(this.modal, 'Rule ' + (index + 1), line, 19, 0, 166 - index * 39);
+                text.overflow = Label.Overflow.SHRINK;
+                text.node.getComponent(UITransform)!.setContentSize(440, 34);
+            });
+            this.button(this.modal, 'Back to Settings', 422, 67, 0, -225, () => this.show('settings'), true);
         } else if (this.screen === 'pause') {
-            heading('战斗暂停');
+            heading('Paused');
             label(this.modal, 'Current map', this.match.rules.name + ' · ' + getMap(this.match.map).name, 20, 0, 157, mint);
             const rule = label(this.modal, 'Paused mode rule', this.match.rules.brief, 19, 0, 116, paper);
             rule.overflow = Label.Overflow.SHRINK; rule.node.getComponent(UITransform)!.setContentSize(440, 30);
             const variation = MODIFIERS[this.match.variation.modifier];
             const detail = label(this.modal, 'Paused variation', variation.brief || this.match.variation.status, 18, 0, 82, HUD_COLORS.muted);
             detail.overflow = Label.Overflow.SHRINK; detail.node.getComponent(UITransform)!.setContentSize(440, 28);
-            label(this.modal, 'Opponent resources', '敌方当前车辆 · 能量 ' + this.match.botActor.energy + '% · 护盾 ' + this.match.botActor.shield, 17, 0, 46, HUD_COLORS.muted);
-            this.button(this.modal, '继续对决', 396, 56, 0, -14, () => this.resume(), true);
-            const soundText = () => this.audio.enabled ? '声音 · 开启' : '声音 · 关闭';
+            label(this.modal, 'Opponent resources', 'Enemy energy ' + this.match.botActor.energy + '% · Shield ' + this.match.botActor.shield, 17, 0, 46, HUD_COLORS.muted);
+            this.button(this.modal, 'Resume', 396, 56, 0, -14, () => this.resume(), true);
+            const soundText = () => this.audio.enabled ? 'Sound: On' : 'Sound: Off';
             const sound = this.button(this.modal, soundText(), 396, 52, 0, -82, () => {
                 this.audio.toggle();
                 sound.show(soundText());
             });
-            this.button(this.modal, '随机新对局', 396, 52, 0, -150, () => this.startMatch());
-            this.button(this.modal, '返回首页', 396, 52, 0, -218, () => this.home());
+            this.button(this.modal, 'New Match', 396, 52, 0, -150, () => this.startMatch());
+            this.button(this.modal, 'Home', 396, 52, 0, -218, () => this.home());
         } else if (this.screen === 'revive') {
-            heading('再战一次');
-            label(this.modal, 'Revive health', '恢复 ' + Math.ceil(this.match.playerActor.maxHp / 2) + ' / ' + this.match.playerActor.maxHp + ' 生命', 32, 0, 105, '#ffe39b', true);
-            label(this.modal, 'Revive offer', '完整观看广告，半血复活一台我方载具', 22, 0, 52, paper);
-            const hint = label(this.modal, 'Revive feedback', this.reviveHint || '复活后回到你的回合，每局限一次', 18, 0, -1, mint);
+            heading('Rematch');
+            label(this.modal, 'Revive health', 'Restore ' + Math.ceil(this.match.playerActor.maxHp / 2) + ' / ' + this.match.playerActor.maxHp + ' HP', 32, 0, 105, '#ffe39b', true);
+            label(this.modal, 'Revive offer', 'Watch a full ad to revive at half HP.', 22, 0, 52, paper);
+            const hint = label(this.modal, 'Revive feedback', this.reviveHint || 'Your turn resumes. One revive per match.', 18, 0, -1, mint);
             hint.overflow = Label.Overflow.SHRINK;
             hint.node.getComponent(UITransform)!.setContentSize(432, 46);
-            const watch = this.button(this.modal, '观看广告复活', 396, 68, 0, -80, () => { void this.watchReviveAd(); }, true, 26);
-            watch.show(this.adBusy ? '广告播放中…' : '观看广告复活', !this.adBusy && this.match.canRevive, true);
-            const decline = this.button(this.modal, '结束本局', 396, 58, 0, -162, () => {
+            const watch = this.button(this.modal, 'Watch Ad to Revive', 396, 68, 0, -80, () => { void this.watchReviveAd(); }, true, 26);
+            watch.show(this.adBusy ? 'Playing ad…' : 'Watch Ad to Revive', !this.adBusy && this.match.canRevive, true);
+            const decline = this.button(this.modal, 'End Match', 396, 58, 0, -162, () => {
                 if (!this.adBusy) this.showResult();
             }, false, 23);
-            decline.show('结束本局', !this.adBusy);
-            label(this.modal, 'Revive ad rule', '提前关闭广告将无法复活', 17, 0, -213, mint);
+            decline.show('End Match', !this.adBusy);
+            label(this.modal, 'Revive ad rule', 'Close the ad early and you lose the revive.', 17, 0, -213, mint);
         } else if (this.screen === 'briefing') {
             const match = this.match;
             heading(match.rules.name);
-            label(this.modal, 'Victory objective', '本局目标', 20, 0, 100, gold, true);
-            const rule = label(this.modal, 'Mode rules', match.rules.brief.split(' · ').join('\n'), 23, 0, 25, paper, true);
-            rule.lineHeight = 36;
+            label(this.modal, 'Victory objective', 'Objective', 20, 0, 100, gold, true);
+            const rule = label(this.modal, 'Mode rules', match.rules.brief, 23, 0, 25, paper, true);
+            rule.lineHeight = 32;
+            rule.overflow = Label.Overflow.SHRINK;
+            rule.node.getComponent(UITransform)!.setContentSize(440, 104);
             const extra = MODIFIERS[match.variation.modifier];
             label(this.modal, 'Battle variation', extra.name, 22, 0, -75, mint, true);
-            const detail = label(this.modal, 'Variation rules', extra.brief || (match.mode === 'soccer' ? '炮击大球推向敌方球门，坦克不受伤害' : match.mode === 'fortify' ? '先选两处掩体，部署完成后自动开战' : '拖动空白查看全场，松手回到我方'), 17, 0, -111, paper);
+            const detail = label(this.modal, 'Variation rules', extra.brief || (match.mode === 'soccer' ? 'Shoot the ball into their goal. Tanks take no damage.' : match.mode === 'fortify' ? 'Place two barriers to start the battle.' : 'Drag to pan. Release to return to your tank.'), 17, 0, -111, paper);
             detail.overflow = Label.Overflow.SHRINK; detail.node.getComponent(UITransform)!.setContentSize(440, 30);
-            this.button(this.modal, match.mode === 'fortify' ? '开始部署' : '开始战斗', 396, 68, 0, -166, () => { this.show('battle'); this.lastHud = ''; this.refreshHud(); }, true);
+            this.button(this.modal, match.mode === 'fortify' ? 'Place Cover' : 'Start Battle', 396, 68, 0, -166, () => { this.show('battle'); this.lastHud = ''; this.refreshHud(); }, true);
         } else if (this.screen === 'result') {
             const match = this.match;
-            heading(match.result === 'win' ? '胜利' : match.result === 'lose' ? '战败' : '平局');
+            heading(match.result === 'win' ? 'Victory' : match.result === 'lose' ? 'Defeat' : 'Draw');
             const seconds = Math.floor(match.elapsed);
-            label(this.modal, 'Match summary', match.round + ' 轮  ·  ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + '  ·  ' + (match.variation.scoreMode ? '比分 ' + match.variation.scores.join(' : ') : '剩余 ' + match.teamHealth(0) + ' HP'), 22, 0, 75, mint);
+            label(this.modal, 'Match summary', 'Round ' + match.round + '  ·  ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + '  ·  ' + (match.variation.scoreMode ? 'Score ' + match.variation.scores.join(' : ') : match.teamHealth(0) + ' HP left'), 22, 0, 75, mint);
             label(this.modal, 'Result mode', match.rules.name + ' · ' + match.variation.modifierName, 18, 0, 126, paper);
-            this.button(this.modal, '再来一局', 396, 68, 0, -10, () => this.startMatch(), true);
-            this.button(this.modal, '返回首页', 396, 65, 0, -102, () => this.home());
+            this.button(this.modal, 'Play Again', 396, 68, 0, -10, () => this.startMatch(), true);
+            this.button(this.modal, 'Home', 396, 65, 0, -102, () => this.home());
         }
     }
 
@@ -786,59 +751,30 @@ export class ArcDuel extends Component {
             this.audio.setMode('battle');
             if (this.hidden) this.pause();
             this.audio.setPaused(this.hidden || match.paused);
-            this.notice('复活成功，恢复 ' + Math.ceil(match.playerActor.maxHp / 2) + ' 生命');
+            this.notice('Revived with ' + Math.ceil(match.playerActor.maxHp / 2) + ' HP');
             this.refreshHud();
             return;
         }
-        this.reviveHint = result === 'rewarded' ? '当前无法复活，请结束本局'
-            : { incomplete: '需完整观看广告才能复活，可重试或结束本局',
-                unconfigured: '复活广告暂未开放，请选择结束本局', unavailable: '当前环境暂不支持广告，可结束本局',
-                failed: '广告暂不可用，请重试或结束本局', busy: '广告正在播放中，请稍后重试',
-                'storage-error': '奖励处理失败，请重试或结束本局' }[result];
+        this.reviveHint = result === 'rewarded' ? 'Cannot revive now. End the match.'
+            : { incomplete: 'Finish the ad to revive. Retry or end the match.',
+                unconfigured: 'No revive ad available. End the match.', unavailable: 'Ads not supported. End the match.',
+                failed: 'Ad unavailable. Retry or end the match.', busy: 'Ad already playing. Try again later.',
+                'storage-error': 'Revive failed. Retry or end the match.' }[result];
         this.drawScreen();
     }
 
-    private async checkRewards() {
-        for (const mission of ['shortcut', 'sidebar'] as const) {
-            const result = await this.rewards.check(mission);
-            if (result === 'claimed') this.notice('领取成功，能量大礼包 +1');
-        }
-    }
-
-    private missionFeedback(result: MissionResult) {
-        return { claimed: '领取成功，能量大礼包 +1', already: '这项奖励已经领取过了',
-            ineligible: '请先完成引导，并从对应入口重新进入游戏', unavailable: '当前客户端暂不支持此功能',
-            failed: '暂时无法确认，请稍后重试', 'storage-error': '本地保存失败，请稍后重试' }[result];
-    }
-
-    private async beginMission() {
-        if (this.missionBusy) return;
-        const mission = this.rewardMission;
-        this.missionBusy = true;
-        this.drawScreen();
-        const started = await this.rewards.start(mission);
-        const result = started ? await this.rewards.check(mission) : 'failed';
-        this.missionBusy = false;
-        this.missionHint = result === 'ineligible' ? '请从对应入口重新进入游戏，再确认领取' : this.missionFeedback(result);
-        if (this.node.isValid && this.screen === 'reward' && this.rewardMission === mission) this.drawScreen();
-    }
-
-    private async claimMission() {
-        if (this.missionBusy) return;
-        const mission = this.rewardMission;
-        this.missionBusy = true;
-        this.drawScreen();
-        const result = await this.rewards.check(mission);
-        this.missionBusy = false;
-        this.missionHint = this.missionFeedback(result);
-        if (this.node.isValid && this.screen === 'reward' && this.rewardMission === mission) this.drawScreen();
+    private checkRewards() {
+        if (this.hidden) return;
+        this.rewards.checkRevisit(result => {
+            this.notice(result === 'claimed' ? 'Energy pack +1' : 'Save failed. Pack not added.');
+        });
     }
 
     private consumeEnergyPack() {
         if (!this.canAim || !this.match.canRefillEnergy || !this.rewards.consumePack()) return false;
         const amount = this.match.refillEnergy();
         const player = this.match.playerActor;
-        this.battlefield.flash(player.x, player.y, 90, 0xffd56c, '+' + amount + ' 能量', true);
+        this.battlefield.flash(player.x, player.y, 90, 0xffd56c, '+' + amount + ' energy', true);
         this.audio.play('energy');
         this.lastHud = '';
         this.refreshHud();
@@ -855,7 +791,7 @@ export class ArcDuel extends Component {
         this.audio.setPaused(false);
         this.lastHud = '';
         this.refreshHud();
-        if (granted) this.notice(WEAPONS[weapon].name + ' +' + WEAPONS[weapon].adAmmo + ' 次，点击发射使用');
+        if (granted) this.notice(WEAPONS[weapon].name + ' +' + WEAPONS[weapon].adAmmo + ' · Tap Fire to use');
     }
 
     private async watchWeaponAd(weapon: WeaponId) {
@@ -886,17 +822,17 @@ export class ArcDuel extends Component {
         const granted = result === 'rewarded' && match.claimAdAmmo(weapon);
         if (this.hidden) this.pause();
         this.audio.setPaused(this.hidden || match.paused);
-        if (result === 'rewarded') this.notice(granted ? WEAPONS[weapon].name + ' +' + WEAPONS[weapon].adAmmo + ' 次，点击发射使用' : '当前无法领取弹药');
-        else this.notice({ incomplete: '完整观看广告后才能获得弹药次数', unconfigured: '弹药广告暂未开放',
-            unavailable: '当前环境暂不支持广告', failed: '暂无可用广告，请稍后重试', busy: '广告正在播放中',
-            'storage-error': '奖励处理失败，请稍后重试' }[result]);
+        if (result === 'rewarded') this.notice(granted ? WEAPONS[weapon].name + ' +' + WEAPONS[weapon].adAmmo + ' · Tap Fire to use' : 'Cannot collect ammo now.');
+        else this.notice({ incomplete: 'Finish the ad to get ammo.', unconfigured: 'Ammo ads unavailable.',
+            unavailable: 'Ads are not supported here.', failed: 'No ads available. Try again later.', busy: 'Ad already playing.',
+            'storage-error': 'Reward failed. Try again later.' }[result]);
         this.lastHud = '';
         this.refreshHud();
     }
 
     private async watchShieldAd() {
         if (!this.canAim || this.aimScales.dragging || !this.match.canClaimAdShield) return;
-        if (!SHIELD_AD_UNIT_ID) { this.notice('护盾广告暂未开放，请稍后再来'); return; }
+        if (!SHIELD_AD_UNIT_ID) { this.notice('Shield ads unavailable. Try again later.'); return; }
         const match = this.match;
         this.adBusy = true;
         this.cancelCameraDrag();
@@ -915,10 +851,10 @@ export class ArcDuel extends Component {
         const granted = result === 'rewarded' && match.claimAdShield();
         if (this.hidden) this.pause();
         this.audio.setPaused(this.hidden || match.paused);
-        if (result === 'rewarded') this.notice(granted ? '已获得 ' + ENERGY.shieldHP + ' 点护盾，不消耗能量' : '当前无法领取护盾');
-        else this.notice({ incomplete: '完整观看广告后才能获得护盾', unconfigured: '护盾广告暂未开放',
-            unavailable: '当前环境暂不支持广告', failed: '暂无可用广告，请稍后重试', busy: '广告正在播放中',
-            'storage-error': '奖励处理失败，请稍后重试' }[result]);
+        if (result === 'rewarded') this.notice(granted ? '+' + ENERGY.shieldHP + ' shield · No energy used' : 'Cannot activate shield now.');
+        else this.notice({ incomplete: 'Finish the ad to get a shield.', unconfigured: 'Shield ads unavailable.',
+            unavailable: 'Ads are not supported here.', failed: 'No ads available. Try again later.', busy: 'Ad already playing.',
+            'storage-error': 'Reward failed. Try again later.' }[result]);
         this.lastHud = '';
         this.refreshHud();
     }
@@ -926,10 +862,10 @@ export class ArcDuel extends Component {
     private async useEnergyPack() {
         if (!this.canAim || this.aimScales.dragging || !this.match.canRefillEnergy) return;
         if (this.rewards.packs > 0) {
-            if (!this.consumeEnergyPack()) this.notice('本地保存失败，礼包未消耗');
+            if (!this.consumeEnergyPack()) this.notice('Save failed. Pack not used.');
             return;
         }
-        if (!REWARDED_AD_UNIT_ID) { this.notice('广告暂未开放，请稍后再来'); return; }
+        if (!REWARDED_AD_UNIT_ID) { this.notice('Ads unavailable. Try again later.'); return; }
         const match = this.match;
         this.adBusy = true;
         this.cancelCameraDrag();
@@ -948,10 +884,10 @@ export class ArcDuel extends Component {
         this.audio.setPaused(this.hidden || this.screen === 'pause');
         if (result === 'rewarded') {
             const used = this.match === match && this.consumeEnergyPack();
-            this.notice(used ? '能量已补满，继续对决！' : '能量大礼包已入库');
-        } else this.notice({ incomplete: '完整观看广告后才能领取礼包', unconfigured: '广告暂未开放，请稍后再来',
-            unavailable: '当前环境暂不支持广告', failed: '暂无可用广告，请稍后重试', busy: '广告正在播放中',
-            'storage-error': '奖励保存失败，请稍后重试' }[result]);
+            this.notice(used ? 'Energy refilled!' : 'Energy pack added.');
+        } else this.notice({ incomplete: 'Finish the ad to get an energy pack.', unconfigured: 'Ads unavailable. Try again later.',
+            unavailable: 'Ads are not supported here.', failed: 'No ads available. Try again later.', busy: 'Ad already playing.',
+            'storage-error': 'Could not save reward. Try again later.' }[result]);
         this.lastHud = '';
         this.refreshHud();
     }

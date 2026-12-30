@@ -2,32 +2,32 @@ import { MAPS, type MapId } from './maps';
 import { SeededRandom } from '../core/SeededRandom';
 
 export const MODES = {
-    duel: { name: '经典对决', brief: '消灭敌车获胜 · 每回合 1 发', tanks: 1, shots: 1, hp: 300, energy: 30, rounds: 30 },
-    squad: { name: '双车团战', brief: '双方各 2 台 · 自选先手车 · 每车 1 发', tanks: 2, shots: 2, hp: 300, energy: 30, rounds: 30 },
-    blitz: { name: '极速突击', brief: '双方各 1 台 · 180 生命 · 每回合 2 发', tanks: 1, shots: 2, hp: 180, energy: 45, rounds: 15 },
-    arsenal: { name: '随机军火战', brief: '每轮双方同款随机弹药 · 消灭敌车', tanks: 1, shots: 1, hp: 240, energy: 40, rounds: 20 },
-    commander: { name: '指挥车保卫战', brief: '击毁皇冠指挥车获胜 · 每车每回合 1 发', tanks: 2, shots: 2, hp: 240, energy: 30, rounds: 20 },
-    score: { name: '火力积分赛', brief: '各射 8 发比伤害 · 自伤扣分 · 不淘汰', tanks: 1, shots: 1, hp: 300, energy: 40, rounds: 8 },
-    boss: { name: '巨兽围攻战', brief: '双车围攻巨兽 · 偶数轮弱点暴露', tanks: 2, shots: 2, hp: 240, energy: 35, rounds: 20 },
-    fortress: { name: '要塞核心战', brief: '摧毁敌方核心或消灭敌车获胜', tanks: 1, shots: 1, hp: 240, energy: 35, rounds: 24 },
-    specialists: { name: '兵种协同战', brief: '每车每回合 1 发 · 协同消灭敌队', tanks: 2, shots: 2, hp: 240, energy: 40, rounds: 20 },
-    targets: { name: '靶场争夺赛', brief: '各射 6 发 · 打靶得 1 / 2 / 3 分', tanks: 1, shots: 1, hp: 300, energy: 40, rounds: 6 },
-    rebound: { name: '弹射大师赛', brief: '经过反弹板伤害 +30% · 消灭敌车', tanks: 1, shots: 1, hp: 240, energy: 35, rounds: 20 },
-    salvage: { name: '战利品争夺战', brief: '击毁敌车夺取最多 2 发弹药 · 歼灭敌队', tanks: 2, shots: 2, hp: 220, energy: 35, rounds: 20 },
-    fortify: { name: '战前筑垒战', brief: '先选 2 处掩体 · 再消灭敌车', tanks: 1, shots: 1, hp: 240, energy: 35, rounds: 20 },
-    soccer: { name: '炮弹足球', brief: '炮击推球入对方球门 · 先入 3 球获胜', tanks: 1, shots: 1, hp: 300, energy: 35, rounds: 16 },
-    beacons: { name: '信标争夺战', brief: '命中占点 · 每轮据点计分 · 6 轮决胜', tanks: 1, shots: 1, hp: 300, energy: 35, rounds: 6 },
+    duel: { name: 'Classic Duel', brief: 'Destroy the enemy tank. One shot per turn.', tanks: 1, shots: 1, hp: 300, energy: 30, rounds: 30 },
+    squad: { name: 'Tank Teams', brief: 'Two tanks each. Pick who fires first. One shot each.', tanks: 2, shots: 2, hp: 300, energy: 30, rounds: 30 },
+    blitz: { name: 'Blitz', brief: 'One tank each. 180 HP and two shots per turn.', tanks: 1, shots: 2, hp: 180, energy: 45, rounds: 15 },
+    arsenal: { name: 'Arms Race', brief: 'Both sides get the same random ammo. Wipe them out.', tanks: 1, shots: 1, hp: 240, energy: 40, rounds: 20 },
+    commander: { name: 'Commander', brief: 'Destroy the crowned tank. One shot per unit per turn.', tanks: 2, shots: 2, hp: 240, energy: 30, rounds: 20 },
+    score: { name: 'Damage Race', brief: '8 shots each. Self-hits cost points. No knockouts.', tanks: 1, shots: 1, hp: 300, energy: 40, rounds: 8 },
+    boss: { name: 'Boss Siege', brief: 'Two tanks vs. the boss. Weak spot opens on even rounds.', tanks: 2, shots: 2, hp: 240, energy: 35, rounds: 20 },
+    fortress: { name: 'Fortress', brief: 'Destroy the enemy core or wipe out their team.', tanks: 1, shots: 1, hp: 240, energy: 35, rounds: 24 },
+    specialists: { name: 'Specialists', brief: 'One shot per unit per turn. Eliminate the other team.', tanks: 2, shots: 2, hp: 240, energy: 40, rounds: 20 },
+    targets: { name: 'Target Rush', brief: '6 shots each. Targets are worth 1, 2 or 3 points.', tanks: 1, shots: 1, hp: 300, energy: 40, rounds: 6 },
+    rebound: { name: 'Ricochet', brief: 'Bounce pads boost damage by 30%. Destroy the enemy.', tanks: 1, shots: 1, hp: 240, energy: 35, rounds: 20 },
+    salvage: { name: 'Spoils of War', brief: 'Steal up to 2 rounds per kill. Eliminate the enemy.', tanks: 2, shots: 2, hp: 220, energy: 35, rounds: 20 },
+    fortify: { name: 'Fortify', brief: 'Place two barriers, then destroy the enemy.', tanks: 1, shots: 1, hp: 240, energy: 35, rounds: 20 },
+    soccer: { name: 'Tank Soccer', brief: 'Shoot the ball into their goal. First to 3 wins.', tanks: 1, shots: 1, hp: 300, energy: 35, rounds: 16 },
+    beacons: { name: 'Beacon Rush', brief: 'Hit beacons to claim them. Score each round for 6 rounds.', tanks: 1, shots: 1, hp: 300, energy: 35, rounds: 6 },
 } as const;
 export type ModeId = keyof typeof MODES;
 export const MODE_IDS = Object.keys(MODES) as ModeId[];
 
 export const MODIFIERS = {
-    none: { name: '标准战场', brief: '' },
-    supplies: { name: '补给争夺', brief: '击中补给：能量 +15、常规弹药 +1' },
-    hazards: { name: '爆破机关', brief: '油桶与悬石可触发连锁爆破' },
-    layered: { name: '分层阵地', brief: '高低阵地改变射击角度' },
-    weakpoints: { name: '弱点窗口', brief: '偶数轮弱点伤害 +50%' },
-    collapse: { name: '地形演变', brief: '第 3 / 5 轮中央平台局部坍塌' },
+    none: { name: 'Standard', brief: '' },
+    supplies: { name: 'Supply Drop', brief: 'Hit a crate for 15 energy and 1 regular shot.' },
+    hazards: { name: 'Chain Reaction', brief: 'Barrels and boulders trigger chain reactions.' },
+    layered: { name: 'High Ground', brief: 'Elevation changes your firing angle.' },
+    weakpoints: { name: 'Weak Spots', brief: 'Hit weak spots on even rounds for 50% more damage.' },
+    collapse: { name: 'Shifting Terrain', brief: 'The center breaks away in rounds 3 and 5.' },
 } as const;
 export type ModifierId = keyof typeof MODIFIERS;
 export function compatibleMaps(mode: ModeId): MapId[] {
@@ -63,9 +63,9 @@ export function nextBattle(seed: number, previousMode?: string, previousMap?: st
 }
 
 export const VEHICLES = {
-    tank: { name: '履带坦克', short: '坦克' },
-    rocket: { name: '车载火箭车', short: '火箭车' },
-    siege: { name: '重型自行炮', short: '自行炮' },
+    tank: { name: 'Battle Tank', short: 'Tank' },
+    rocket: { name: 'Rocket Truck', short: 'Rocket' },
+    siege: { name: 'Heavy Artillery', short: 'Howitzer' },
 } as const;
 export type VehicleId = keyof typeof VEHICLES;
 export const VEHICLE_IDS = Object.keys(VEHICLES) as VehicleId[];

@@ -160,7 +160,7 @@ export class TerrainGrid implements TerrainQuery {
     }
     spawnY(x: number) {
         for (let y = BODY_H; y < WORLD_H; y += CELL) if (supported(this, x, y) && !bodyOverlap(this, x, y)) return y;
-        throw new Error('地图缺少有效出生点');
+        throw new Error('No valid spawn point on this map');
     }
 }
 export function circleSolid(terrain: TerrainQuery, x: number, y: number, r: number) {

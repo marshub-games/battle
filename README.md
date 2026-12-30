@@ -81,7 +81,7 @@ Cocos Creator 3.8.8 竖屏回合制炮击游戏。提供十五种轮换玩法、
 
 选择次数为 0 的空袭、燃烧或钻地弹后，底部按钮显示「看广告 · 对应弹药 +1 次」。完整观看并收到 `isEnded === true` 后只给所选弹药增加 1 次，不自动发射、不结束回合、不发能量礼包；之后手动发射，次数用完可再次看广告。次数仅在本局有效，复活保留，重开归零。提前关闭、失败、超时或未配置广告位均不发次数。广告期间暂停战斗，后台完成后保持暂停。机器人没有广告弹药库存，不能领取或发射空袭、燃烧、钻地弹。
 
-在 `assets/scripts/config/platform.ts` 的 `WEAPON_AD_UNIT_ID` 配置这三种弹药共用的真实激励广告 Placement ID 后重新构建；当前留空时只提示广告暂未开放。运行 `npm.cmd run test:revive` 检查三种弹药广告奖励、零能量发射、失败重试、后台恢复和过期回调。
+三种弹药共用 `WEAPON_AD_UNIT_ID`。运行 `npm.cmd run test:revive` 检查广告奖励、零能量发射、失败重试、后台恢复和过期回调。
 
 设计参考 [Hedgewars 官方武器手册](https://hedgewars.org/manual/weapons)中的榴弹、集束炸弹、燃烧瓶、黏性武器和空袭类别，再按本游戏的坦克、能量池与六种地形重新设计参数和操作方式。机器人使用与实战相同的反弹、分裂和延时模拟，并评估自伤；广告弹药仍由共用模拟支持，但不会进入机器人选弹范围。
 
@@ -89,13 +89,15 @@ Cocos Creator 3.8.8 竖屏回合制炮击游戏。提供十五种轮换玩法、
 
 ## 首页奖励与能量大礼包
 
-首页提供「添加首页奖励」和「返回侧边栏奖励」引导，每项成功完成后赠送 1 个能量大礼包。只有 TikTok 对应奖励接口返回 `canReceiveReward === true` 才发放，领取标记与库存一起存入 `arc-duel:rewards-v1`，每项在当前本地存档中仅领一次。不支持接口的原生客户端隐藏入口，网页预览可查看引导但无法领取。
+TikTok 原生展示复访任务。启动和回到前台时查询 `getRevisitMissionReward`，仅在 `canReceiveReward === true` 且任务匹配时发放 1 个能量大礼包。库存与收据一起写入 `arc-duel:rewards-v1`。添加桌面（`ADD_TO_DESKTOP`）每份存档一次，侧边栏（`REVISIT_EDUCATION`）按本机时间冷却 14 天，旧档已领但无时间戳的从迁移日起算。纯前端不能跨设备防重或防清档，不调用需要服务端确认的 `reportMissionRewardGranted()`，到账使用游戏内提示。
+
+两个任务需在游戏包外分别配置，先用 `PREVIEW`，可共用 `Energy Pack`、数量 `1` 和同一张公开 HTTPS 的 180×180 透明 PNG。真机用 TikTok 46.0.0+、基础库 0.32+ 和测试账号，从右上角更多菜单的 Win rewards 检查入口。扫码预览与实际入口启动的发布版本需分别验证。
 
 首次默认赠送 1 个礼包，跨对局保存，重开或重新生成地图不会重置。战斗底部发射按钮左侧可使用礼包，立即补满玩家能量至 100，不结束回合。只可在玩家静止且可瞄准的回合使用，满能量时不可消耗。首页奖励会增加礼包库存。
 
 库存为 0 时，点击「看广告补满」播放全屏激励视频，完整观看并收到 `isEnded === true` 才补发礼包，优先用于当前对局。中途关闭、展示失败、缺少 ID 均不发奖励。广告期间暂停模拟和声音；若玩家尚未回到前台，奖励先存入库存。
 
-目前暂无真实广告 ID，点击会显示「广告暂未开放」。在 `assets/scripts/config/platform.ts` 的 `REWARDED_AD_UNIT_ID` 填入 TikTok Developer Portal 创建的真实激励广告 Placement ID 后重新构建即可接入。上线前需用 TikTok DevTool 的 Home Screen Shortcut / Revisit From Profile 启动方式和真机测试奖励资格、一次性发放、广告完整观看与提前关闭。
+能量、复活、护盾和特殊弹药默认共用 `assets/scripts/config/platform.ts` 中的 `REWARDED_AD_UNIT_ID`。修改后需重新构建，真机验证广告拉取、完整观看和提前关闭。
 
 [TikTok 奖励接口](https://developers.tiktok.com/docs/en/mini-games-sdk-revisit-incentives) · [TikTok 广告接口](https://developers.tiktok.com/docs/en/mini-games-sdk-iaa)
 
@@ -105,7 +107,7 @@ Cocos Creator 3.8.8 竖屏回合制炮击游戏。提供十五种轮换玩法、
 
 提前关闭广告、加载失败或 60 秒超时均不复活，可重试或结束本局。广告播放中禁止重复点击和结束本局；在后台完成广告时保持暂停，回到游戏后手动继续。战败统计在放弃复活或再次死亡后记录，复活不额外发放能量礼包。
 
-复活广告位已预留：在 `assets/scripts/config/platform.ts` 的 `REVIVE_AD_UNIT_ID` 填入真实激励广告 Placement ID 后重新构建。目前 ID 为空，点击只提示「复活广告暂未开放」，不会模拟观看或发放奖励。上线前需真机验证广告完整观看、提前关闭、失败重试和切后台恢复。
+复活使用 `REVIVE_AD_UNIT_ID`。上线前需真机验证广告完整观看、提前关闭、失败重试和切后台恢复。
 
 运行 `npm.cmd run test:revive` 检查半血复活、六图安全落点、每局次数、广告回调与超时、后台暂停和战绩只结算一次。
 
@@ -113,7 +115,7 @@ Cocos Creator 3.8.8 竖屏回合制炮击游戏。提供十五种轮换玩法、
 
 玩家在自己的回合静止时，点击弹药栏末尾带 AD 标记的「护盾」，完整观看激励视频后获得 35 点护盾，不消耗能量、不结束回合，也不额外发放能量礼包。每台载具每回合最多成功领取一次，护盾已满时不可领取；提前关闭或播放失败可重试，不消耗领取次数。广告期间暂停战斗，在后台完成后保持暂停，返回游戏后可手动继续。机器人不能使用护盾，低血量或被命中也不会自动获得护盾。
 
-在 `assets/scripts/config/platform.ts` 的 `SHIELD_AD_UNIT_ID` 填入真实激励广告 Placement ID 后重新构建。未配置或环境不支持时只显示提示，不直接发放护盾。`npm.cmd run test:revive` 同时验证广告护盾的零能量领取、完整观看校验、重复点击、失败重试、后台恢复和过期回调。
+护盾使用 `SHIELD_AD_UNIT_ID`。未配置或环境不支持时不直接发放护盾。运行 `npm.cmd run test:revive` 验证护盾奖励和异常回调。
 
 ## 机器人动态难度
 
@@ -153,7 +155,7 @@ npm.cmd run build:tiktok
 
 网页预览位于 `build/web-mobile`。TikTok 构建以 Cocos 的抖音小游戏平台为基础，随后生成独立的 `build/tiktok-minigame`。打包工具写入 TikTok 原生入口，配置竖屏，把音频和插画放到普通分包，并检查包体大小。编辑器内构建抖音小游戏后也可单独运行 `npm.cmd run package:tiktok`。
 
-在 TikTok Developer Portal 创建小游戏后，设置 `TIKTOK_APP_ID` 为该项目的真实应用 ID，运行 `npm.cmd run package:tiktok` 重新生成配置。随后在 TikTok DevTool 导入 `build/tiktok-minigame`，或在该目录运行 `ttmg dev` 并按提示输入 Client Key。
+`build:tiktok` 和 `package:tiktok` 默认读取 `build-config/bytedance-mini-game.json` 的 `packages.bytedance-mini-game.appid` 作为 Client Key，可用 `TIKTOK_APP_ID` 覆盖。使用 TikTok DevTool 导入 `build/tiktok-minigame`。
 
 当前玩法为本地单机，战绩和偏好使用 Cocos 本地存储。公开发布前需要在实际 TikTok 应用中完成启动、资源、触控和音频验收，并按该应用的提审要求接入相应平台能力。
 

@@ -1,9 +1,8 @@
-export type Mission = 'shortcut' | 'sidebar';
-export type MissionResult = 'claimed' | 'already' | 'ineligible' | 'unavailable' | 'failed' | 'storage-error';
+const COOLDOWN = 14 * 24 * 60 * 60 * 1000;
 export type AdResult = 'rewarded' | 'incomplete' | 'unavailable' | 'unconfigured' | 'failed' | 'busy' | 'storage-error';
 type Close = (result?: { isEnded?: boolean }) => void;
 type Failure = (error?: unknown) => void;
-interface Options { success?: (result?: { canReceiveReward?: boolean }) => void; fail?: Failure }
+interface Options { success: (result?: { canReceiveReward?: boolean; rewardScene?: string }) => void; fail: Failure }
 interface RewardedAd {
     show(): Promise<void> | void;
     onClose(callback: Close): void;
@@ -14,14 +13,11 @@ interface RewardedAd {
 }
 export interface MiniHost {
     canIUse?(name: string): boolean;
-    addShortcut?(options: Options): void;
-    getShortcutMissionReward?(options: Options): void;
-    startEntranceMission?(options: Options): void;
-    getEntranceMissionReward?(options: Options): void;
+    getRevisitMissionReward?(options: Options): void;
     createRewardedVideoAd?(options: { adUnitId: string }): RewardedAd;
 }
 export interface RewardStorage { getItem(key: string): string | null; setItem(key: string, value: string): void }
-interface SavedRewards { packs: number; shortcut: boolean; sidebar: boolean }
+interface SavedRewards { packs: number; shortcut: boolean; sidebar: boolean; sidebarAt?: number }
 const KEY = 'arc-duel:rewards-v1';
 
 export function miniHost(): MiniHost | undefined {
@@ -31,9 +27,10 @@ export function miniHost(): MiniHost | undefined {
 
 export class Rewards {
     private saved: SavedRewards = { packs: 1, shortcut: false, sidebar: false };
-    private readonly checking = new Map<Mission, Promise<MissionResult>>();
+    private pending?: () => void;
     private cancelAd: (() => void) | null = null;
     private disposed = false;
+    private storageFailed = false;
     constructor(private storage: RewardStorage, private host = miniHost(), private changed: () => void = () => {}) {
         try {
             const raw = storage.getItem(KEY);
@@ -42,23 +39,27 @@ export class Rewards {
                 this.saved = {
                     packs: Number.isSafeInteger(data.packs) && data.packs! >= 0 ? data.packs! : 0,
                     shortcut: data.shortcut === true, sidebar: data.sidebar === true,
+                    sidebarAt: Number.isSafeInteger(data.sidebarAt) ? data.sidebarAt : undefined,
                 };
+                if (this.saved.sidebar && !this.saved.sidebarAt) {
+                    // Legacy receipts had no date. Start the first cooldown at migration.
+                    this.saved.sidebarAt = Date.now();
+                    try { storage.setItem(KEY, JSON.stringify(this.saved)); }
+                    catch { /* Retry with the next inventory write. */ }
+                }
             }
-        } catch { this.saved = { packs: 0, shortcut: false, sidebar: false }; }
+        } catch {
+            this.saved.packs = 0;
+            this.storageFailed = true;
+        }
     }
     get packs() { return this.saved.packs; }
-    claimed(mission: Mission) { return this.saved[mission]; }
-    get native() { return !!this.host; }
-    supports(mission: Mission) {
-        return (mission === 'shortcut' ? ['addShortcut', 'getShortcutMissionReward']
-            : ['startEntranceMission', 'getEntranceMissionReward']).every(name => this.capable(name as keyof MiniHost));
-    }
     private capable(name: keyof MiniHost) {
         try { return typeof this.host?.[name] === 'function' && (!this.host.canIUse || this.host.canIUse(name)); }
         catch { return false; }
     }
     private save(next: SavedRewards) {
-        if (this.disposed) return false;
+        if (this.disposed || this.storageFailed) return false;
         try { this.storage.setItem(KEY, JSON.stringify(next)); }
         catch { return false; }
         this.saved = next;
@@ -66,38 +67,36 @@ export class Rewards {
         return true;
     }
     consumePack() { return this.packs > 0 && this.save({ ...this.saved, packs: this.packs - 1 }); }
-    private call(method: 'addShortcut' | 'startEntranceMission' | 'getShortcutMissionReward' | 'getEntranceMissionReward') {
-        return new Promise<{ canReceiveReward?: boolean } | null>(resolve => {
-            let settled = false;
-            const finish = (value: { canReceiveReward?: boolean } | null) => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(timer);
-                resolve(value);
-            };
-            const timer = setTimeout(() => finish(null), 10000);
-            try { this.host![method]!({ success: result => finish(result ?? {}), fail: () => finish(null) }); }
-            catch { finish(null); }
-        });
-    }
-    async start(mission: Mission) {
-        if (!this.supports(mission)) return false;
-        return !!await this.call(mission === 'shortcut' ? 'addShortcut' : 'startEntranceMission');
-    }
-    check(mission: Mission): Promise<MissionResult> {
-        if (this.claimed(mission)) return Promise.resolve('already');
-        if (!this.supports(mission)) return Promise.resolve('unavailable');
-        const pending = this.checking.get(mission);
-        if (pending) return pending;
-        const request = this.call(mission === 'shortcut' ? 'getShortcutMissionReward' : 'getEntranceMissionReward').then(result => {
-            if (!result || this.disposed) return 'failed' as const;
-            if (result.canReceiveReward !== true) return 'ineligible' as const;
-            if (this.claimed(mission)) return 'already' as const;
-            // Inventory and the once-only flag are saved together before notifying the UI.
-            return this.save({ ...this.saved, packs: this.packs + 1, [mission]: true }) ? 'claimed' as const : 'storage-error' as const;
-        }).finally(() => this.checking.delete(mission));
-        this.checking.set(mission, request);
-        return request;
+    cancelCheck() { this.pending?.(); }
+    checkRevisit(notify: (result: 'claimed' | 'storage-error') => void) {
+        if (this.disposed || this.pending || this.storageFailed || !this.host?.canIUse || !this.capable('getRevisitMissionReward')) return;
+        const finish = () => {
+            if (this.pending !== finish) return false;
+            clearTimeout(timer);
+            this.pending = undefined;
+            return true;
+        };
+        const timer = setTimeout(finish, 10000);
+        this.pending = finish;
+        try {
+            this.host.getRevisitMissionReward!({
+                fail: finish,
+                success: result => {
+                    if (!finish() || result?.canReceiveReward !== true) return;
+                    const next = { ...this.saved, packs: this.packs + 1 };
+                    if (result.rewardScene === 'ADD_TO_DESKTOP') {
+                        if (next.shortcut) return;
+                        next.shortcut = true;
+                    } else if (result.rewardScene === 'REVISIT_EDUCATION') {
+                        const now = Date.now();
+                        if (next.sidebar && now - next.sidebarAt! < COOLDOWN) return;
+                        next.sidebar = true;
+                        next.sidebarAt = now;
+                    } else return;
+                    notify(this.save(next) ? 'claimed' : 'storage-error');
+                },
+            });
+        } catch { finish(); }
     }
     watchAd(adUnitId: string, reward: 'energy' | 'revive' | 'shield' | 'ammo' = 'energy'): Promise<AdResult> {
         if (this.cancelAd) return Promise.resolve('busy');
@@ -131,5 +130,5 @@ export class Rewards {
             } catch { finish('failed'); }
         });
     }
-    dispose() { this.disposed = true; this.cancelAd?.(); }
+    dispose() { this.disposed = true; this.cancelCheck(); this.cancelAd?.(); }
 }

@@ -90,7 +90,7 @@ export class Battlefield {
         this.graphics = new WorldGraphics(uiNode(this.world, 'Battle effects').addComponent(Graphics));
         this.modeScene = new ModeScene(this.world);
         this.openingLabels = [0, 1, 2, 3].map(id => {
-            const name = (id % 2 === 0 ? '我方 ' : '敌方 ') + (Math.floor(id / 2) + 1);
+            const name = (id % 2 === 0 ? 'Ally ' : 'Enemy ') + (Math.floor(id / 2) + 1);
             const tag = label(this.world, 'Opening ' + name, name, 17, 0, 0, id % 2 === 0 ? '#a3eaff' : '#ffd0bd', true);
             tag.enableOutline = true;
             tag.outlineColor = new Color('#173258');
@@ -110,7 +110,7 @@ export class Battlefield {
         this.openingLabels.forEach((tag, id) => {
             const actor = match.actors[id];
             tag.node.active = false;
-            tag.string = actor ? (id % 2 === 0 ? '我方 ' : '敌方 ') + (Math.floor(id / 2) + 1) + '\n' + VEHICLES[actor.vehicle].short : '';
+            tag.string = actor ? (id % 2 === 0 ? 'Ally ' : 'Enemy ') + (Math.floor(id / 2) + 1) + '\n' + VEHICLES[actor.vehicle].short : '';
         });
         this.lastImpact = null;
         this.previewKey = '';
@@ -202,7 +202,7 @@ export class Battlefield {
     }
 
     damage(x: number, y: number, amount: number, critical = false) {
-        this.floatText(x, y, (critical ? '暴击 −' : '−') + amount, critical);
+        this.floatText(x, y, (critical ? 'Crit −' : '−') + amount, critical);
     }
 
     private floatText(x: number, y: number, value: string, critical = false) {

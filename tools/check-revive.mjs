@@ -80,6 +80,38 @@ vm.runInNewContext(readFileSync(resolve(output, 'core/Rewards.js'), 'utf8'), {
     clearTimeout(key) { timers.delete(key); },
 });
 const { Rewards } = rewardsModule.exports;
+{
+    let now = 100000, timeout, raw, blocked = false;
+    const exports = {};
+    vm.runInNewContext(readFileSync(resolve(output, 'core/Rewards.js'), 'utf8'), {
+        exports, Date: { now: () => now }, setTimeout(fn) { timeout = fn; }, clearTimeout() {},
+    });
+    const requests = [], notices = [];
+    const storage = { getItem: () => raw, setItem(key, value) { if (blocked) throw Error(); raw = value; } };
+    const host = { canIUse: name => name === 'getRevisitMissionReward', getRevisitMissionReward: opts => requests.push(opts) };
+    let wallet = new exports.Rewards(storage, host);
+    const check = () => wallet.checkRevisit(value => notices.push(value));
+    const grant = (rewardScene = 'ADD_TO_DESKTOP', canReceiveReward = true) => {
+        check(); requests.at(-1).success({ rewardScene, canReceiveReward });
+    };
+    new exports.Rewards(storage, { ...host, canIUse: () => false }).checkRevisit(check);
+    check(); check(); assert.equal(requests.length, 1);
+    wallet.cancelCheck(); check(); requests[0].success({ canReceiveReward: true, rewardScene: 'ADD_TO_DESKTOP' });
+    timeout(); requests[1].success({ canReceiveReward: true, rewardScene: 'ADD_TO_DESKTOP' });
+    grant('unknown'); grant('ADD_TO_DESKTOP', 1); assert.equal(raw, undefined);
+    blocked = true; grant(); assert.equal(wallet.packs, 1);
+    blocked = false; grant(); requests.at(-1).success({ canReceiveReward: true, rewardScene: 'REVISIT_EDUCATION' });
+    wallet = new exports.Rewards(storage, host); grant(); grant('REVISIT_EDUCATION'); grant('REVISIT_EDUCATION');
+    assert.deepEqual(notices, ['storage-error', 'claimed', 'claimed']); assert.equal(wallet.packs, 3);
+    raw = JSON.stringify({ packs: 7, sidebar: true, shortcut: true });
+    wallet = new exports.Rewards(storage, host); grant();
+    now += 14 * 86400000 - 1;
+    wallet = new exports.Rewards(storage, host); grant('REVISIT_EDUCATION'); assert.equal(wallet.packs, 7);
+    now++; grant('REVISIT_EDUCATION'); assert.equal(wallet.packs, 8);
+    raw = null; wallet = new exports.Rewards(storage, host); check(); wallet.dispose();
+    requests.at(-1).success({ canReceiveReward: true, rewardScene: 'ADD_TO_DESKTOP' }); assert.equal(raw, null);
+    console.log('PASS: native revisit eligibility, deduplication, cancellation, timeout, persistence and legacy cooldown.');
+}
 function rewardFixture(show = () => Promise.resolve(), storageFails = false) {
     let close, error, destroyed = 0, writes = 0, shows = 0;
     const ad = { onClose(fn) { close = fn; }, onError(fn) { error = fn; },
@@ -139,7 +171,8 @@ function controller(purpose = 'revive') {
         aimScales: { cancel() {}, update() {} }, weaponScroll: { stopAutoScroll() {} },
         battlefield: { isOpening: false, isPanning: false, endPan() {}, focusPlayer() {}, render() {} },
         audio: { setMode() {}, setPaused() {}, play() {} },
-        rewards: { watchAd(id, reward) { assert.equal(id, 'test-' + purpose); assert.equal(reward, purpose); calls++; return new Promise(resolve => finish = resolve); } },
+        rewards: { cancelCheck() { this.cancelled = true; },
+            watchAd(id, reward) { assert.equal(id, 'test-' + purpose); assert.equal(reward, purpose); calls++; return new Promise(resolve => finish = resolve); } },
         drawScreen() { draws++; }, refreshHud() {}, notice() {}, recordResult() { records++; },
     });
     return { app, finish: value => finish(value), get records() { return records; }, get draws() { return draws; }, get calls() { return calls; } };
@@ -151,6 +184,7 @@ flow.finish('rewarded'); await flowAd;
 assert.equal(flow.app.screen, 'battle'); assert.equal(flow.app.match.actors[0].hp, 150); assert.equal(flow.records, 0);
 defeat(flow.app.match); flow.app.showResult(); flow.app.showResult(); assert.equal(flow.records, 1);
 const background = controller(); const backgroundAd = background.app.watchReviveAd(); background.app.onHide();
+assert.equal(background.app.rewards.cancelled, true);
 background.finish('rewarded'); await backgroundAd;
 assert.equal(background.app.screen, 'pause'); assert.equal(background.app.match.paused, true);
 assert.equal(background.app.match.actors[0].hp, 150);

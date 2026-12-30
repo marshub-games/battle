@@ -23,6 +23,7 @@ export function packageTikTok(projectRoot, appId) {
     const expected = ['game.js', 'game.json', 'project.config.json', 'web-adapter.js', 'engine-adapter.js', 'src/settings.json'];
     for (const file of expected) if (!existsSync(resolve(source, file))) throw new Error('Missing Cocos output: ' + file);
     const read = (folder, file) => JSON.parse(readFileSync(resolve(folder, file), 'utf8'));
+    appId = appId?.trim() || read(projectRoot, 'build-config/bytedance-mini-game.json').packages['bytedance-mini-game'].appid;
     const game = read(source, 'game.json');
     if (game.plugins && Object.keys(game.plugins).length) throw new Error('Build with the bundled Cocos engine before packaging.');
     const staging = mkdtempSync(resolve(build, 'tiktok-staging-'));

@@ -39,12 +39,12 @@ export class ModeRuntime {
     get weak() { return this.match.round % 2 === 0; }
     get modifierName() { return MODIFIERS[this.modifier].name; }
     get status() {
-        if (this.match.phase === 'build') return `选择两处掩体 ${this.built.size}/2 · 放置后自动开战`;
-        if (this.scoreMode) return `我方 ${this.scores[0]} : ${this.scores[1]} 敌方 · ${this.mode === 'soccer' ? '先入3球' : '第' + this.match.round + '/' + this.match.rules.rounds + '轮'}`;
-        if (this.mode === 'fortress') return `核心 ${this.core(0)?.hp ?? 0} : ${this.core(1)?.hp ?? 0} · ${this.modifier === 'weakpoints' && this.weak ? '弱点暴露' : '摧毁核心获胜'}`;
-        if (this.mode === 'boss') return this.weak ? '巨兽弱点暴露 · 伤害 +50%' : '巨兽装甲闭合 · 下轮暴露弱点';
-        if (this.mode === 'commander') return '皇冠指挥车为胜负目标 · 护卫可继续掩护';
-        if (this.mode === 'specialists') return '坦克精准 / 火箭覆盖 / 自行炮拆地 · 每车1发';
+        if (this.match.phase === 'build') return `Place cover ${this.built.size}/2 · Battle starts automatically`;
+        if (this.scoreMode) return `Ally ${this.scores[0]} : ${this.scores[1]} Enemy · ${this.mode === 'soccer' ? 'First to 3' : 'R' + this.match.round + '/' + this.match.rules.rounds}`;
+        if (this.mode === 'fortress') return `Core ${this.core(0)?.hp ?? 0} : ${this.core(1)?.hp ?? 0} · ${this.modifier === 'weakpoints' && this.weak ? 'Exposed' : 'Destroy their core'}`;
+        if (this.mode === 'boss') return this.weak ? 'Boss exposed · +50% damage' : 'Boss armored · Exposed next round';
+        if (this.mode === 'commander') return 'Destroy the crowned tank. Guards can cover it.';
+        if (this.mode === 'specialists') return 'Tank: precision · Rockets: spread · Artillery: terrain';
         return MODIFIERS[this.modifier].brief || this.match.rules.brief;
     }
     private add(kind: BattleObject['kind'], x: number, y: number, radius: number, extra: Partial<BattleObject> = {}) {
@@ -111,7 +111,7 @@ export class ModeRuntime {
         const a = this.match.actors[team], direction = team === 0 ? 1 : -1;
         return [-150, 150, 300].map((offset, i) => {
             const x = clamp(a.x + direction * offset, 60, WORLD_W - 60);
-            return { x, y: this.match.terrain.spawnY(x), height: i === 2 ? 152 : 112, name: ['后侧', '前侧', '远端'][i] };
+            return { x, y: this.match.terrain.spawnY(x), height: i === 2 ? 152 : 112, name: ['Rear', 'Front', 'Far'][i] };
         });
     }
     placeCover(index: number) {
@@ -119,7 +119,7 @@ export class ModeRuntime {
         if (m.phase !== 'build' || m.paused || !Number.isInteger(index) || index < 0 || index > 2 || this.built.has(index)) return false;
         const slot = this.buildSlots()[index];
         m.terrain.fillRect(slot.x - 22, slot.y - slot.height, 44, slot.height + 4);
-        this.built.add(index); this.say(slot.name + '掩体已部署', slot.x, slot.y - slot.height);
+        this.built.add(index); this.say(slot.name + ' cover placed', slot.x, slot.y - slot.height);
         if (this.built.size === 2) {
             const choices = [0, 1, 2], skip = Math.floor(this.random.next() * 3);
             for (const i of choices.filter(i => i !== skip)) {
@@ -145,13 +145,13 @@ export class ModeRuntime {
             const first = pool.splice(Math.floor(this.random.next() * pool.length), 1)[0];
             const second = pool[Math.floor(this.random.next() * pool.length)];
             for (const a of m.actors) { for (const id of REGULAR) a.ammo[id] = 0; a.ammo[first] = a.ammo[second] = 1; }
-            this.say('本轮军火：' + WEAPONS[first].short + ' + ' + WEAPONS[second].short);
+            this.say('Loadout: ' + WEAPONS[first].short + ' + ' + WEAPONS[second].short);
         }
         if (this.modifier === 'supplies' && m.round % 2 === 1) for (const o of this.objects) if (o.kind === 'supply') o.active = true;
         if (this.modifier === 'collapse') for (const o of this.objects) if (o.kind === 'platform' && o.active && m.round >= o.value!) {
             o.active = false; m.terrain.fillRect(o.x - 110, o.y - 16, 220, 36, 0);
             for (const a of m.actors) if (a.hp > 0 && !supported(m.terrain, a.x, a.y)) a.grounded = false;
-            this.say('中央平台局部坍塌', o.x, o.y);
+            this.say('Platform collapse', o.x, o.y);
         }
     }
     startSide() {
@@ -199,7 +199,7 @@ export class ModeRuntime {
                 o.hp = Math.max(0, o.hp! - damage);
                 if (o.hp === 0) o.active = false;
                 if (damage && o.team !== team) m.registerHit(p.owner);
-                if (damage) this.say('核心 −' + damage, o.x, o.y - 55);
+                if (damage) this.say('Core −' + damage, o.x, o.y - 55);
             } else if (o.kind === 'ball' && !this.goalPending) {
                 const dx = direct ? p.vx : o.x - e.x;
                 const direction = dx < 0 ? -1 : 1;
@@ -207,19 +207,19 @@ export class ModeRuntime {
                 if (direction === (team === 0 ? 1 : -1)) m.registerHit(p.owner);
             } else if (o.kind === 'target' && direct && !this.touched.has(o.id)) {
                 this.touched.add(o.id); o.active = false; this.scores[team] += o.value!;
-                m.registerHit(p.owner); this.say('命中 +' + o.value, o.x, o.y);
+                m.registerHit(p.owner); this.say('Hit +' + o.value, o.x, o.y);
             } else if (o.kind === 'beacon' && direct && o.team !== team) {
-                o.team = team; m.registerHit(p.owner); this.say(team === 0 ? '我方占领' : '敌方占领', o.x, o.y - 50);
+                o.team = team; m.registerHit(p.owner); this.say(team === 0 ? 'Captured!' : 'Enemy capture', o.x, o.y - 50);
             } else if (o.kind === 'supply') {
                 o.active = false;
                 const a = m.actors[p.owner], id = REGULAR[Math.floor(this.random.next() * REGULAR.length)];
                 a.energy = Math.min(ENERGY.max, a.energy + 15); a.ammo[id] = Math.min(9, a.ammo[id] + 1);
-                this.say('补给 +15 · ' + WEAPONS[id].short + '+1', o.x, o.y);
+                this.say('Supply +15 · ' + WEAPONS[id].short + '+1', o.x, o.y);
             } else if (o.kind === 'barrel' || o.kind === 'rock') {
                 o.active = false;
                 const y = o.kind === 'rock' ? m.terrain.spawnY(o.x) - 12 : o.y;
                 extra.push({ x: o.x, y, weapon: 'sticky', damageScale: 1.2, craterScale: 1.25 });
-                this.say(o.kind === 'rock' ? '落石轰击' : '油桶引爆', o.x, y);
+                this.say(o.kind === 'rock' ? 'Rockfall' : 'Barrel blast', o.x, y);
             }
         }
         return extra;
@@ -235,7 +235,7 @@ export class ModeRuntime {
             const amount = Math.min(remaining, actor.ammo[id]);
             winner.ammo[id] += amount; actor.ammo[id] -= amount; remaining -= amount;
         }
-        this.say('缴获常规弹药 +' + (2 - remaining), winner.x, winner.y - 100);
+        this.say('Ammo stolen +' + (2 - remaining), winner.x, winner.y - 100);
     }
     tick(dt: number) {
         const ball = this.objects.find(o => o.kind === 'ball');
@@ -247,7 +247,7 @@ export class ModeRuntime {
         if (ball.x <= 180 || ball.x >= WORLD_W - 180) {
             const team: TeamId = ball.x <= 180 ? 1 : 0;
             this.scores[team]++; this.goalPending = true; ball.vx = ball.vy = 0;
-            this.say(team === 0 ? '我方进球！' : '敌方进球！', ball.x, ball.y - 70);
+            this.say(team === 0 ? 'You scored!' : 'Enemy scored!', ball.x, ball.y - 70);
         }
         if (Math.abs(ball.vx!) < 12 || this.ballTime >= 8) { ball.vx = 0; ball.vy = 0; ball.y = 642; }
     }
@@ -255,7 +255,7 @@ export class ModeRuntime {
     endSide(team: TeamId) {
         if (this.mode === 'beacons' && team === 1) {
             for (const o of this.objects) if (o.kind === 'beacon' && o.team !== undefined) this.scores[o.team]++;
-            this.say('本轮占点结算 ' + this.scores.join(' : '));
+            this.say('Beacon score ' + this.scores.join(' : '));
         }
         if (this.goalPending) {
             const ball = this.objects.find(o => o.kind === 'ball')!;

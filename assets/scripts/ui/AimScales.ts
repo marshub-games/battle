@@ -90,8 +90,8 @@ export class AimScales {
         }
         this.angleMarker.setPosition(0, this.anglePosition(shot.angle));
         this.powerMarker.setPosition(this.powerPosition(shot.power), 0);
-        const angle = (jumping ? '跳角 ' : '角度 ') + shot.angle + '°';
-        const power = (jumping ? '跳跃力度 ' : '力度 ') + shot.power + '%';
+        const angle = (jumping ? 'Jump ' : 'Angle ') + shot.angle + '°';
+        const power = (jumping ? 'Jump ' : 'Power ') + shot.power + '%';
         if (angle !== this.angleValue.string) this.angleValue.string = angle;
         if (power !== this.powerValue.string) this.powerValue.string = power;
     }

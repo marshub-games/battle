@@ -36,7 +36,7 @@ export class BattleStatusHud {
             const x = team === 0 ? -232 : 32;
             const node = uiNode(parent, team === 0 ? 'Player score' : 'Opponent score');
             const graphics = uiNode(node, 'Health rail').addComponent(Graphics);
-            const name = this.text(node, 'Team name', team ? '敌方' : '我方', 17, x, -54, 112, team ? C.enemy : C.player);
+            const name = this.text(node, 'Team name', team ? 'Enemy' : 'Ally', 17, x, -54, 112, team ? C.enemy : C.player);
             const detail = this.text(node, 'Side detail', '', 15, x + 112, -54, 88, C.muted, Label.HorizontalAlign.RIGHT);
             const health = this.text(node, 'Health value', '', 32, x, -80, 100, C.text);
             health.fontFamily = 'DIN Alternate, Bahnschrift, sans-serif';
@@ -52,15 +52,15 @@ export class BattleStatusHud {
     update(match: MatchState, status: string, _guidance: string, opening: boolean, immediate: boolean) {
         const fresh = this.match !== match;
         this.match = match;
-        this.mode.string = match.rules?.name ?? '经典对决';
-        this.round.string = `${match.round} / ${match.rules?.rounds ?? 30} 轮`;
+        this.mode.string = match.rules?.name ?? 'Classic Duel';
+        this.round.string = `${match.round} / ${match.rules?.rounds ?? 30}`;
         const active = opening || match.phase === 'over' || match.phase === 'build' ? -1 : match.active;
         const accent = active === 1 ? C.enemy : C.player;
         this.status.string = status;
         this.status.color = new Color(active === -1 ? C.muted : accent);
         const player = match.playerActor ?? match.actors[0];
-        this.energy.string = '能量 ' + Math.round(clamp(player.energy, 0, ENERGY.max)) + '%';
-        this.shield.string = player.shield > 0 ? '护盾 ' + player.shield : '';
+        this.energy.string = 'Energy ' + Math.round(clamp(player.energy, 0, ENERGY.max)) + '%';
+        this.shield.string = player.shield > 0 ? 'Shield ' + player.shield : '';
         this.shield.node.active = player.shield > 0;
         // One frame draw per change of match/phase, never per animation frame.
         const frameKey = [battleHudHeight(match), active].join(':');
@@ -76,19 +76,19 @@ export class BattleStatusHud {
             const raw = card.scoring ? match.variation.scores[team] : core?.hp ?? members.reduce((n, a) => n + clamp(a.hp, 0, a.maxHp ?? MAX_HP), 0);
             const hp = Math.max(0, raw);
             if (card.scoring) card.maxHp = match.mode === 'soccer' ? 3 : Math.max(10, ...match.variation.scores);
-            card.name.string = (team ? '敌方' : '我方') + (core ? '核心' : card.scoring ? '得分' : '');
-            card.detail.string = core ? '战车 ' + members.reduce((n, a) => n + a.hp, 0)
-                : !card.scoring && hp === 0 ? '已击毁' : !card.scoring && hp <= card.maxHp * .25 ? '濒危'
-                : members.length > 1 ? members.filter(a => a.hp > 0).length + '/' + members.length + ' 存活' : '';
-            if (match.mode === 'boss' && team === 1) card.detail.string = match.variation.weak ? '弱点暴露' : '装甲闭合';
-            if (match.mode === 'fortress' && match.variation.modifier === 'weakpoints' && match.variation.weak) card.detail.string = '弱点暴露';
-            if (match.mode === 'beacons') card.detail.string = match.variation.objects.filter(o => o.kind === 'beacon' && o.team === team).length + '/3 据点';
-            if (match.mode === 'targets' || match.mode === 'score') card.detail.string = '已射 ' + match.variation.shots[team] + '/' + match.rules.rounds;
+            card.name.string = (team ? 'Enemy' : 'Ally') + (core ? ' Core' : card.scoring ? ' Score' : '');
+            card.detail.string = core ? 'Tank ' + members.reduce((n, a) => n + a.hp, 0)
+                : !card.scoring && hp === 0 ? 'Destroyed' : !card.scoring && hp <= card.maxHp * .25 ? 'Critical'
+                : members.length > 1 ? members.filter(a => a.hp > 0).length + '/' + members.length + ' alive' : '';
+            if (match.mode === 'boss' && team === 1) card.detail.string = match.variation.weak ? 'Exposed' : 'Armored';
+            if (match.mode === 'fortress' && match.variation.modifier === 'weakpoints' && match.variation.weak) card.detail.string = 'Exposed';
+            if (match.mode === 'beacons') card.detail.string = match.variation.objects.filter(o => o.kind === 'beacon' && o.team === team).length + '/3 held';
+            if (match.mode === 'targets' || match.mode === 'score') card.detail.string = 'Shots ' + match.variation.shots[team] + '/' + match.rules.rounds;
             if (team === 1 && match.variation?.modifier === 'collapse' && match.round <= 5 && !card.detail.string) {
-                card.detail.string = match.round < 3 ? '第3轮坍塌' : '第5轮坍塌';
+                card.detail.string = match.round < 3 ? 'Fall: R3' : 'Fall: R5';
             }
             card.detail.color = new Color(!card.scoring && hp <= card.maxHp * .25 ? C.danger : C.muted);
-            card.maximum.string = card.scoring ? match.mode === 'soccer' ? '/ 3 球' : '分' : '/ ' + card.maxHp;
+            card.maximum.string = card.scoring ? match.mode === 'soccer' ? '/ 3 goals' : 'pts' : '/ ' + card.maxHp;
             card.health.string = String(raw);
             card.health.color = new Color(!card.scoring && hp > 0 && hp <= card.maxHp * .25 ? C.danger : C.text);
             if (fresh || immediate || this.reducedMotion || hp > card.hp || card.scoring) {
